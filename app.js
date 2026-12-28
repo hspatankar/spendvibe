@@ -664,38 +664,60 @@
     return { incoming, incomingOb };
   }
 
-  function mergeRemoteData(incoming, incomingOb, { respectDeletes = true } = {}) {
+  function mergeRemoteData(incoming, incomingOb, { respectDeletes = true, preferRemote = false } = {}) {
     const deletedSet = respectDeletes ? new Set(state.deletedIds) : new Set();
     const byId = new Map(state.expenses.map((e) => [e.id, e]));
     let addedFromRemote = 0;
+    let updatedFromRemote = 0;
     for (const item of incoming) {
       if (deletedSet.has(item.id)) continue;
       if (!byId.has(item.id)) {
         byId.set(item.id, item);
         addedFromRemote++;
       } else {
-        // Prefer local entry if local was explicitly saved later; otherwise keep remote
         const local = byId.get(item.id);
-        const lTime = String(local.updatedAt || local.createdAt || "");
-        const rTime = String(item.updatedAt || item.createdAt || "");
-        if (rTime > lTime) byId.set(item.id, item);
+        const changed =
+          local.amount !== item.amount ||
+          local.title !== item.title ||
+          local.category !== item.category ||
+          local.account !== item.account ||
+          local.type !== item.type ||
+          local.date !== item.date ||
+          local.payment !== item.payment ||
+          local.notes !== item.notes;
+        if (!changed) continue;
+        if (preferRemote) {
+          byId.set(item.id, item);
+          updatedFromRemote++;
+        } else {
+          const lTime = String(local.updatedAt || local.createdAt || "");
+          const rTime = String(item.updatedAt || item.createdAt || "");
+          if (rTime > lTime) {
+            byId.set(item.id, item);
+            updatedFromRemote++;
+          }
+        }
       }
     }
     state.expenses = Array.from(byId.values());
 
-    // Merge opening balances without wiping non-zero local entries
+    // Merge opening balances (remote wins on preferRemote for non-zero values)
     for (const [m, bmap] of Object.entries(incomingOb || {})) {
       if (!state.openingBalances[m]) {
         state.openingBalances[m] = bmap;
       } else {
         for (const acc of ["SBI", "HDFC", "Janata Sahakari"]) {
-          if (!state.openingBalances[m][acc] && bmap[acc]) {
+          if (preferRemote && (bmap[acc] !== undefined)) {
+            if (bmap[acc] !== 0 || !state.openingBalances[m][acc]) {
+              state.openingBalances[m][acc] = bmap[acc];
+            }
+          } else if (!state.openingBalances[m][acc] && bmap[acc]) {
             state.openingBalances[m][acc] = bmap[acc];
           }
         }
       }
     }
-    return addedFromRemote;
+    return addedFromRemote + updatedFromRemote;
   }
 
   async function importXlsxBuffer(buffer, sourceLabel = "file") {
@@ -719,6 +741,8 @@
     $("drivePullBtn").disabled = !connected;
     $("driveDisconnectBtn").classList.toggle("hidden", !connected && !drive.fileId);
     $("driveConnectBtn").textContent = connected ? "Reconnect Drive" : "Connect Google Drive";
+    $("refreshDriveBtn")?.classList.toggle("hidden", !drive.isConfigured() || !drive.fileId);
+    $("refreshDriveBtn")?.classList.toggle("spinning", mode === "syncing");
 
     const openLink = $("openInDriveLink");
     const shareLink = drive.getShareableLink();
@@ -761,6 +785,16 @@
     else setDriveUiState("disconnected", "Drive: Setup");
   }
 
+  async function quickReconnectAndPull() {
+    try {
+      await drive.requestToken({ interactive: true });
+      await pushToDrive({ silent: false, pullOnly: true });
+    } catch (err) {
+      setDriveUiState("pending", "Drive: Reconnect");
+      showToast(err.message || "Could not reconnect Drive", { type: "err", timeout: 4500 });
+    }
+  }
+
   async function quickReconnectAndPush() {
     try {
       await drive.requestToken({ interactive: true });
@@ -777,16 +811,17 @@
     if (state.syncInFlight) return;
     state.syncInFlight = true;
     try {
-      setDriveUiState("syncing", pullOnly ? "Drive: Checking…" : "Drive: Syncing…");
-      let mergedNew = 0;
+      setDriveUiState("syncing", pullOnly ? "Drive: Pulling…" : "Drive: Syncing…");
+      let mergedChanges = 0;
       try {
         const buf = await drive.downloadXlsx(state.settings.driveFileName, state.settings.driveFolderName);
         const { incoming, incomingOb } = await parseIncomingBuffer(buf);
-        mergedNew = mergeRemoteData(incoming, incomingOb, { respectDeletes: true });
-        if (mergedNew > 0) {
-          persistState({ triggerSync: false });
-          renderAll();
-        }
+        mergedChanges = mergeRemoteData(incoming, incomingOb, {
+          respectDeletes: true,
+          preferRemote: pullOnly,
+        });
+        persistState({ triggerSync: false });
+        renderAll();
       } catch (pullErr) {
         if (
           pullErr?.code === "TOKEN_EXPIRED" ||
@@ -808,22 +843,20 @@
       state.lastAutoPullAt = Date.now();
       setDriveUiState("synced", "Drive: Synced");
       if (!silent) {
-        const note = mergedNew > 0 ? ` (${mergedNew} pulled from other device)` : "";
-        showToast(`${pullOnly ? "Checked" : "Synced"} ${state.settings.driveFileName}${note}`);
-      } else if (mergedNew > 0) {
-        showToast(`Synced ${mergedNew} new entry${mergedNew === 1 ? "" : "s"} from Google Drive`);
+        const note = mergedChanges > 0 ? ` (${mergedChanges} updated from sheet)` : " (up to date)";
+        showToast(`${pullOnly ? "Pulled from Drive" : "Synced " + state.settings.driveFileName}${note}`);
+      } else if (mergedChanges > 0) {
+        showToast(`Pulled ${mergedChanges} update${mergedChanges === 1 ? "" : "s"} from Google Drive`);
       }
     } catch (err) {
       if (err?.code === "TOKEN_EXPIRED") {
         setDriveUiState("pending", "Drive: Reconnect");
-        if (!silent) {
-          showToast("Drive session expired (~1 hr limit)", {
-            type: "ok",
-            actionLabel: "Reconnect",
-            timeout: 6500,
-            onAction: quickReconnectAndPush,
-          });
-        }
+        showToast("Drive session expired (~1 hr limit)", {
+          type: "ok",
+          actionLabel: pullOnly ? "Reconnect & Pull" : "Reconnect",
+          timeout: 6500,
+          onAction: pullOnly ? quickReconnectAndPull : quickReconnectAndPush,
+        });
         return;
       }
       setDriveUiState("error", "Drive: Error");
@@ -1705,6 +1738,14 @@
       openModal("settingsModal");
     });
 
+    $("refreshDriveBtn").addEventListener("click", () => {
+      if (drive.isConnected()) {
+        pushToDrive({ silent: false, pullOnly: true });
+      } else {
+        quickReconnectAndPull();
+      }
+    });
+
     $("driveStatusBtn").addEventListener("click", () => {
       $("driveClientId").value = drive.clientId;
       $("driveFileLink").value = drive.getShareableLink();
@@ -1918,14 +1959,22 @@
     hydrateDriveStatus();
     renderAll();
 
-    // Auto-pull latest entries from Google Drive on open when session is active
+    // Always pull latest data from the linked Google Drive sheet on every page refresh
     if (drive.isConnected()) {
-      pushToDrive({ silent: true });
+      pushToDrive({ silent: true, pullOnly: true });
+    } else if (drive.isConfigured() && drive.fileId) {
+      showToast("Tap to pull latest from Google Drive sheet", {
+        type: "ok",
+        actionLabel: "Reconnect & Pull",
+        timeout: 7000,
+        onAction: quickReconnectAndPull,
+      });
     }
-    // Auto-sync when returning to tab / mobile PWA (throttled to every 30s)
+
+    // Also pull fresh data whenever returning to this tab / mobile PWA (throttled to every 15s)
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && drive.isConnected() && Date.now() - state.lastAutoPullAt > 30_000) {
-        pushToDrive({ silent: true });
+      if (document.visibilityState === "visible" && drive.isConnected() && Date.now() - state.lastAutoPullAt > 15_000) {
+        pushToDrive({ silent: true, pullOnly: true });
       }
     });
   }
