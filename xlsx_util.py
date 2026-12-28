@@ -315,6 +315,7 @@ def _build_opening_balances_sheet(
 def _build_bank_sheet(
     account_name: str,
     entries: List[Dict[str, Any]],
+    opening_balances: Dict[str, Dict[str, float]],
     currency: str,
     sst: _SharedStrings,
 ) -> Tuple[str, Dict[str, Any]]:
@@ -326,17 +327,32 @@ def _build_bank_sheet(
         "Payment Method",
         "Income",
         "Expense",
+        "Balance",
         "Currency",
         "Notes",
         "ID",
     ]
-    widths = [13, 11, 28, 19, 17, 15, 15, 10, 30, 22]
+    widths = [13, 11, 28, 19, 17, 15, 15, 16, 10, 30, 22]
 
+    # Chronological order (oldest -> newest) so running balance reads like a bank passbook.
     sorted_rows = sorted(
         entries,
-        key=lambda e: (str(e.get("date", "")), str(e.get("createdAt", ""))),
-        reverse=True,
+        key=lambda e: (str(e.get("date", "")), str(e.get("createdAt", "")), str(e.get("id", ""))),
     )
+
+    # Gather months that belong in this bank sheet (transactions + explicit non-zero opening balances)
+    month_tx: Dict[str, List[Dict[str, Any]]] = {}
+    for entry in sorted_rows:
+        d = str(entry.get("date") or "")
+        mk = d[:7] if re.match(r"^\d{4}-\d{2}", d) else dt.date.today().strftime("%Y-%m")
+        month_tx.setdefault(mk, []).append(entry)
+
+    ob_months = {
+        m
+        for m, bmap in opening_balances.items()
+        if abs(float(bmap.get(account_name, 0.0))) > 1e-9
+    }
+    all_months = sorted(set(month_tx.keys()) | ob_months)
 
     xml_rows: List[str] = [
         '<row r="1" ht="24" customHeight="1">'
@@ -346,60 +362,97 @@ def _build_bank_sheet(
 
     total_income = 0.0
     total_expense = 0.0
+    running_balance = 0.0
+    excel_row = 2
+    tx_count = 0
 
-    for idx, entry in enumerate(sorted_rows, start=2):
-        odd = idx % 2 == 1
-        s_txt = 3 if odd else 2
-        s_date = 5 if odd else 4
-        s_inc = 13 if odd else 12
-        s_exp = 17 if odd else 15
+    for month in all_months:
+        month_open = float(opening_balances.get(month, {}).get(account_name, 0.0))
+        if month in ob_months:
+            running_balance = month_open
+            open_date = f"{month}-01"
+            serial = _iso_to_excel_serial(open_date)
+            c_date = (
+                _int_cell(f"A{excel_row}", serial, 4)
+                if serial is not None
+                else _str_cell(f"A{excel_row}", open_date, 2, sst)
+            )
+            cells = [
+                c_date,
+                _str_cell(f"B{excel_row}", "Opening", 8, sst),
+                _str_cell(f"C{excel_row}", f"Opening Balance ({month})", 8, sst),
+                _str_cell(f"D{excel_row}", "Opening Balance", 8, sst),
+                _str_cell(f"E{excel_row}", "", 8, sst),
+                _str_cell(f"F{excel_row}", "", 8, sst),
+                _str_cell(f"G{excel_row}", "", 8, sst),
+                _num_cell(f"H{excel_row}", running_balance, 9),
+                _str_cell(f"I{excel_row}", currency, 8, sst),
+                _str_cell(f"J{excel_row}", f"Starting balance for {month}", 8, sst),
+                _str_cell(f"K{excel_row}", "", 8, sst),
+            ]
+            xml_rows.append(f'<row r="{excel_row}" ht="21" customHeight="1">{"".join(cells)}</row>')
+            excel_row += 1
 
-        tx_type = _normalize_type(entry.get("type"), str(entry.get("category") or ""))
-        amount = float(entry.get("amount") or 0.0)
-        inc_val = amount if tx_type == "income" else 0.0
-        exp_val = amount if tx_type == "expense" else 0.0
-        total_income += inc_val
-        total_expense += exp_val
+        for entry in month_tx.get(month, []):
+            odd = excel_row % 2 == 1
+            s_txt = 3 if odd else 2
+            s_date = 5 if odd else 4
+            s_inc = 13 if odd else 12
+            s_exp = 17 if odd else 15
+            s_bal = 7 if odd else 6
 
-        date_val = str(entry.get("date") or "")
-        serial = _iso_to_excel_serial(date_val)
-        c_date = (
-            _int_cell(f"A{idx}", serial, s_date)
-            if serial is not None
-            else _str_cell(f"A{idx}", date_val, s_txt, sst)
-        )
-        c_inc = _num_cell(f"F{idx}", inc_val, s_inc) if inc_val > 0 else _str_cell(f"F{idx}", "", s_txt, sst)
-        c_exp = _num_cell(f"G{idx}", exp_val, s_exp) if exp_val > 0 else _str_cell(f"G{idx}", "", s_txt, sst)
+            tx_type = _normalize_type(entry.get("type"), str(entry.get("category") or ""))
+            amount = float(entry.get("amount") or 0.0)
+            inc_val = amount if tx_type == "income" else 0.0
+            exp_val = amount if tx_type == "expense" else 0.0
+            total_income += inc_val
+            total_expense += exp_val
+            running_balance = round(running_balance + inc_val - exp_val, 2)
+            tx_count += 1
 
-        cells = [
-            c_date,
-            _str_cell(f"B{idx}", "Income" if tx_type == "income" else "Expense", s_txt, sst),
-            _str_cell(f"C{idx}", entry.get("title") or "", s_txt, sst),
-            _str_cell(f"D{idx}", entry.get("category") or ("Other Income" if tx_type == "income" else "Other"), s_txt, sst),
-            _str_cell(f"E{idx}", entry.get("payment") or "UPI", s_txt, sst),
-            c_inc,
-            c_exp,
-            _str_cell(f"H{idx}", entry.get("currency") or currency, s_txt, sst),
-            _str_cell(f"I{idx}", entry.get("notes") or "", s_txt, sst),
-            _str_cell(f"J{idx}", entry.get("id") or "", s_txt, sst),
-        ]
-        xml_rows.append(f'<row r="{idx}" ht="20" customHeight="1">{"".join(cells)}</row>')
+            date_val = str(entry.get("date") or "")
+            serial = _iso_to_excel_serial(date_val)
+            c_date = (
+                _int_cell(f"A{excel_row}", serial, s_date)
+                if serial is not None
+                else _str_cell(f"A{excel_row}", date_val, s_txt, sst)
+            )
+            c_inc = _num_cell(f"F{excel_row}", inc_val, s_inc) if inc_val > 0 else _str_cell(f"F{excel_row}", "", s_txt, sst)
+            c_exp = _num_cell(f"G{excel_row}", exp_val, s_exp) if exp_val > 0 else _str_cell(f"G{excel_row}", "", s_txt, sst)
+            bal_formula = f"F{excel_row}-G{excel_row}" if excel_row == 2 else f"H{excel_row - 1}+F{excel_row}-G{excel_row}"
+            c_bal = _formula_cell(f"H{excel_row}", bal_formula, s_bal, running_balance)
 
-    last_data_row = max(1, len(sorted_rows) + 1)
-    if sorted_rows:
+            cells = [
+                c_date,
+                _str_cell(f"B{excel_row}", "Income" if tx_type == "income" else "Expense", s_txt, sst),
+                _str_cell(f"C{excel_row}", entry.get("title") or "", s_txt, sst),
+                _str_cell(f"D{excel_row}", entry.get("category") or ("Other Income" if tx_type == "income" else "Other"), s_txt, sst),
+                _str_cell(f"E{excel_row}", entry.get("payment") or "UPI", s_txt, sst),
+                c_inc,
+                c_exp,
+                c_bal,
+                _str_cell(f"I{excel_row}", entry.get("currency") or currency, s_txt, sst),
+                _str_cell(f"J{excel_row}", entry.get("notes") or "", s_txt, sst),
+                _str_cell(f"K{excel_row}", entry.get("id") or "", s_txt, sst),
+            ]
+            xml_rows.append(f'<row r="{excel_row}" ht="20" customHeight="1">{"".join(cells)}</row>')
+            excel_row += 1
+
+    last_data_row = max(1, excel_row - 1)
+    if last_data_row >= 2:
         total_row = last_data_row + 1
-        net_val = total_income - total_expense
         t_cells = [
             _str_cell(f"A{total_row}", "TOTAL", 8, sst),
             _str_cell(f"B{total_row}", account_name, 8, sst),
-            _str_cell(f"C{total_row}", f"{len(sorted_rows)} transactions", 8, sst),
+            _str_cell(f"C{total_row}", f"{tx_count} transactions", 8, sst),
             _str_cell(f"D{total_row}", "", 8, sst),
             _str_cell(f"E{total_row}", "", 8, sst),
             _formula_cell(f"F{total_row}", f"SUM(F2:F{last_data_row})", 9, total_income),
             _formula_cell(f"G{total_row}", f"SUM(G2:G{last_data_row})", 9, total_expense),
-            _str_cell(f"H{total_row}", currency, 8, sst),
-            _str_cell(f"I{total_row}", f"Net: {net_val:,.2f}", 8, sst),
-            _str_cell(f"J{total_row}", "", 8, sst),
+            _formula_cell(f"H{total_row}", f"H{last_data_row}", 18, running_balance),
+            _str_cell(f"I{total_row}", currency, 8, sst),
+            _str_cell(f"J{total_row}", f"Current Balance: {running_balance:,.2f}", 8, sst),
+            _str_cell(f"K{total_row}", "", 8, sst),
         ]
         xml_rows.append(f'<row r="{total_row}" ht="23" customHeight="1">{"".join(t_cells)}</row>')
 
@@ -412,14 +465,15 @@ def _build_bank_sheet(
         '<sheetFormatPr defaultRowHeight="19"/>'
         f"{_cols_xml(widths)}"
         f'<sheetData>{"".join(xml_rows)}</sheetData>'
-        f'<autoFilter ref="A1:J{last_data_row}"/>'
+        f'<autoFilter ref="A1:K{last_data_row}"/>'
         '</worksheet>'
     )
     return sheet_xml, {
         "last_row": last_data_row,
-        "count": len(sorted_rows),
+        "count": tx_count,
         "income": total_income,
         "expense": total_expense,
+        "current_balance": running_balance,
     }
 
 
@@ -540,7 +594,7 @@ def _build_summary_sheet(
         ref = _sheet_ref(acc)
         if st["count"] > 0:
             lr = st["last_row"]
-            c_cnt = _formula_cell(f"B{r}", f"COUNTA({ref}!C2:C{lr})", s_int, st["count"])
+            c_cnt = _formula_cell(f"B{r}", f'COUNTIF({ref}!B2:B{lr},"Income")+COUNTIF({ref}!B2:B{lr},"Expense")', s_int, st["count"])
             c_inc = _formula_cell(f"C{r}", f"SUM({ref}!F2:F{lr})", s_inc, st["income"])
             c_exp = _formula_cell(f"D{r}", f"SUM({ref}!G2:G{lr})", s_exp, st["expense"])
         else:
@@ -643,7 +697,7 @@ def generate_xlsx(
     bank_sheets: Dict[str, str] = {}
     bank_stats: Dict[str, Dict[str, Any]] = {}
     for acc in BANK_ACCOUNTS:
-        xml, stats = _build_bank_sheet(acc, grouped[acc], currency, sst)
+        xml, stats = _build_bank_sheet(acc, grouped[acc], ob, currency, sst)
         bank_sheets[acc] = xml
         bank_stats[acc] = stats
 
@@ -876,6 +930,8 @@ def parse_xlsx_full(data: bytes) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[s
 
                 category = get_col(row, ["category", "group"]) or ""
                 type_raw = get_col(row, ["type", "txn type", "dr/cr"])
+                if type_raw.strip().lower() == "opening":
+                    continue
 
                 if has_split_cols:
                     inc_val = _parse_float(get_col(row, ["income", "credit", "deposit"]))

@@ -336,54 +336,81 @@
     for (const acc of bankNames) {
       const rows = state.expenses
         .filter((e) => normalizeAccount(e.account) === acc)
-        .sort((a, b) => (b.date + (b.createdAt || "")).localeCompare(a.date + (a.createdAt || "")));
+        .sort((a, b) => (a.date + (a.createdAt || "") + (a.id || "")).localeCompare(b.date + (b.createdAt || "") + (b.id || "")));
 
-      const aoa = [["Date", "Type", "Title", "Category", "Payment Method", "Income", "Expense", "Currency", "Notes", "ID"]];
+      const monthTx = {};
+      for (const e of rows) {
+        const mk = e.date && /^\d{4}-\d{2}/.test(e.date) ? e.date.slice(0, 7) : todayIso().slice(0, 7);
+        (monthTx[mk] ||= []).push(e);
+      }
+      const obMonths = new Set(
+        Object.keys(state.openingBalances).filter((m) => Math.abs(Number(state.openingBalances[m]?.[acc]) || 0) > 1e-9)
+      );
+      const sheetMonths = Array.from(new Set([...Object.keys(monthTx), ...obMonths])).sort();
+
+      const aoa = [["Date", "Type", "Title", "Category", "Payment Method", "Income", "Expense", "Balance", "Currency", "Notes", "ID"]];
       let incTotal = 0;
       let expTotal = 0;
-      for (const e of rows) {
-        const isInc = e.type === "income";
-        const amt = Number(e.amount || 0);
-        if (isInc) incTotal += amt;
-        else expTotal += amt;
-        aoa.push([
-          e.date || "",
-          isInc ? "Income" : "Expense",
-          e.title || "",
-          e.category || (isInc ? "Other Income" : "Other"),
-          e.payment || "UPI",
-          isInc ? amt : "",
-          isInc ? "" : amt,
-          e.currency || state.settings.currency,
-          e.notes || "",
-          e.id || "",
-        ]);
+      let runningBal = 0;
+      let excelRow = 2;
+      let txCount = 0;
+
+      for (const mk of sheetMonths) {
+        if (obMonths.has(mk)) {
+          runningBal = Math.round((Number(state.openingBalances[mk]?.[acc]) || 0) * 100) / 100;
+          aoa.push([`${mk}-01`, "Opening", `Opening Balance (${mk})`, "Opening Balance", "", "", "", runningBal, state.settings.currency, `Starting balance for ${mk}`, ""]);
+          excelRow += 1;
+        }
+        for (const e of monthTx[mk] || []) {
+          const isInc = e.type === "income";
+          const amt = Number(e.amount || 0);
+          if (isInc) incTotal += amt;
+          else expTotal += amt;
+          runningBal = Math.round((runningBal + (isInc ? amt : -amt)) * 100) / 100;
+          txCount += 1;
+          const balFormula = excelRow === 2 ? `F${excelRow}-G${excelRow}` : `H${excelRow - 1}+F${excelRow}-G${excelRow}`;
+          aoa.push([
+            e.date || "",
+            isInc ? "Income" : "Expense",
+            e.title || "",
+            e.category || (isInc ? "Other Income" : "Other"),
+            e.payment || "UPI",
+            isInc ? amt : "",
+            isInc ? "" : amt,
+            { f: balFormula, v: runningBal },
+            e.currency || state.settings.currency,
+            e.notes || "",
+            e.id || "",
+          ]);
+          excelRow += 1;
+        }
       }
 
       const ws = XLSX.utils.aoa_to_sheet(aoa);
-      ws["!cols"] = [{ wch: 13 }, { wch: 11 }, { wch: 28 }, { wch: 19 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 9 }, { wch: 28 }, { wch: 22 }];
-      if (rows.length > 0) {
-        const lr = rows.length + 1;
+      ws["!cols"] = [{ wch: 13 }, { wch: 11 }, { wch: 28 }, { wch: 19 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 15 }, { wch: 9 }, { wch: 28 }, { wch: 22 }];
+      const lr = Math.max(1, excelRow - 1);
+      if (lr >= 2) {
         XLSX.utils.sheet_add_aoa(
           ws,
           [[
             "TOTAL",
             acc,
-            `${rows.length} transactions`,
+            `${txCount} transactions`,
             "",
             "",
             { f: `SUM(F2:F${lr})`, v: Math.round(incTotal * 100) / 100 },
             { f: `SUM(G2:G${lr})`, v: Math.round(expTotal * 100) / 100 },
+            { f: `H${lr}`, v: runningBal },
             state.settings.currency,
-            `Net: ${(incTotal - expTotal).toFixed(2)}`,
+            `Current Balance: ${runningBal.toFixed(2)}`,
             "",
           ]],
           { origin: `A${lr + 1}` }
         );
-        ws["!autofilter"] = { ref: `A1:J${lr}` };
+        ws["!autofilter"] = { ref: `A1:K${lr}` };
       }
       bankSheets[acc] = ws;
-      bankStats[acc] = { count: rows.length, lastRow: Math.max(1, rows.length + 1), incTotal, expTotal };
+      bankStats[acc] = { count: txCount, lastRow: lr, incTotal, expTotal, runningBal };
     }
 
     // Sheet 1: Summary (Latest Month Closing Balance + All-Time Bank Totals + Categories)
@@ -431,7 +458,7 @@
       if (st.count > 0) {
         sumAoa.push([
           acc,
-          { f: `COUNTA(${ref}!C2:C${st.lastRow})`, v: st.count },
+          { f: `COUNTIF(${ref}!B2:B${st.lastRow},"Income")+COUNTIF(${ref}!B2:B${st.lastRow},"Expense")`, v: st.count },
           { f: `SUM(${ref}!F2:F${st.lastRow})`, v: Math.round(st.incTotal * 100) / 100 },
           { f: `SUM(${ref}!G2:G${st.lastRow})`, v: Math.round(st.expTotal * 100) / 100 },
           { f: `C${r}-D${r}`, v: Math.round((st.incTotal - st.expTotal) * 100) / 100 },
@@ -521,6 +548,7 @@
         for (const [k, v] of Object.entries(row)) norm[String(k).trim().toLowerCase()] = v;
         const rawDate = norm["date"] ?? norm["day"] ?? "";
         if (String(rawDate).trim().toUpperCase() === "TOTAL") return;
+        if (String(norm["type"] || "").trim().toLowerCase() === "opening") return;
 
         const hasSplit = "income" in norm || "expense" in norm;
         let type = "expense";
@@ -1196,7 +1224,36 @@
     });
   }
 
+  function computeRunningBalanceMap() {
+    const map = {};
+    const bankNames = BANK_ACCOUNTS.map((b) => b.name);
+    for (const acc of bankNames) {
+      const rows = state.expenses
+        .filter((e) => e.account === acc)
+        .sort((a, b) => (a.date + (a.createdAt || "") + (a.id || "")).localeCompare(b.date + (b.createdAt || "") + (b.id || "")));
+      const monthTx = {};
+      for (const e of rows) {
+        const mk = e.date && /^\d{4}-\d{2}/.test(e.date) ? e.date.slice(0, 7) : todayIso().slice(0, 7);
+        (monthTx[mk] ||= []).push(e);
+      }
+      const obMonths = new Set(
+        Object.keys(state.openingBalances).filter((m) => Math.abs(Number(state.openingBalances[m]?.[acc]) || 0) > 1e-9)
+      );
+      const sheetMonths = Array.from(new Set([...Object.keys(monthTx), ...obMonths])).sort();
+      let bal = 0;
+      for (const mk of sheetMonths) {
+        if (obMonths.has(mk)) bal = Number(state.openingBalances[mk]?.[acc]) || 0;
+        for (const e of monthTx[mk] || []) {
+          bal = Math.round((bal + (e.type === "income" ? Number(e.amount || 0) : -Number(e.amount || 0))) * 100) / 100;
+          map[e.id] = bal;
+        }
+      }
+    }
+    return map;
+  }
+
   function renderLedger() {
+    const runningMap = computeRunningBalanceMap();
     const items = getFilteredItems();
     const inc = items.filter((e) => e.type === "income").reduce((s, e) => s + Number(e.amount || 0), 0);
     const exp = items.filter((e) => e.type === "expense").reduce((s, e) => s + Number(e.amount || 0), 0);
@@ -1246,7 +1303,7 @@
 
     const shouldGroup = state.filters.sort.startsWith("date");
     if (!shouldGroup) {
-      list.innerHTML = `<div class="day-group">${items.map(renderTxRow).join("")}</div>`;
+      list.innerHTML = `<div class="day-group">${items.map((e) => renderTxRow(e, runningMap)).join("")}</div>`;
     } else {
       const groups = new Map();
       for (const e of items) {
@@ -1264,7 +1321,7 @@
                 <span>${escapeHtml(fmtDayLabel(date))}</span>
                 <span class="tabular">${escapeHtml(fmtMoney(net, { signed: true }))}</span>
               </div>
-              ${rows.map(renderTxRow).join("")}
+              ${rows.map((e) => renderTxRow(e, runningMap)).join("")}
             </div>
           `;
         })
@@ -1276,10 +1333,11 @@
     list.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteEntry(b.dataset.del)));
   }
 
-  function renderTxRow(e) {
+  function renderTxRow(e, runningMap = {}) {
     const cat = getCat(e.category);
     const bank = getBank(e.account);
     const isInc = e.type === "income";
+    const rowBal = runningMap[e.id];
     return `
       <div class="tx-row">
         <div class="tx-icon" style="background:${cat.color}22;color:${cat.color}">${escapeHtml(cat.emoji)}</div>
@@ -1295,7 +1353,10 @@
             ${e.notes ? `<span>&middot;</span><span>${escapeHtml(e.notes)}</span>` : ""}
           </div>
         </div>
-        <div class="tx-amount tabular ${isInc ? "income-text" : "expense-text"}">${escapeHtml(fmtMoney(e.amount))}</div>
+        <div class="tx-amount-col">
+          <div class="tx-amount tabular ${isInc ? "income-text" : "expense-text"}">${escapeHtml(fmtMoney(e.amount))}</div>
+          ${rowBal !== undefined ? `<div class="tx-bal tabular">Bal: ${escapeHtml(fmtMoney(rowBal, { decimals: false }))}</div>` : ""}
+        </div>
         <div class="tx-actions">
           <button type="button" class="tx-btn" data-edit="${escapeHtml(e.id)}" title="Edit" aria-label="Edit">✎</button>
           <button type="button" class="tx-btn" data-dup="${escapeHtml(e.id)}" title="Duplicate" aria-label="Duplicate">⧉</button>

@@ -554,7 +554,9 @@ html, body {
 .tx-main { min-width: 0; }
 .tx-title { font-size: 0.92rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tx-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; font-size: 0.75rem; color: var(--text-dim); }
+.tx-amount-col { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .tx-amount { font-size: 0.98rem; font-weight: 700; white-space: nowrap; }
+.tx-bal { font-size: 0.7rem; color: var(--text-dim); white-space: nowrap; }
 .tx-actions { display: flex; align-items: center; gap: 4px; opacity: 0.65; transition: opacity var(--transition); }
 .tx-row:hover .tx-actions { opacity: 1; }
 .tx-btn {
