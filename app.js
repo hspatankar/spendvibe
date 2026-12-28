@@ -756,7 +756,7 @@
               <span class="bank-tab-count">${subset.length} tx</span>
             </div>
             <div class="bank-tab-net tabular ${net > 0 ? "income-text" : net < 0 ? "expense-text" : ""}">${escapeHtml(fmtMoney(net, { signed: true, decimals: false }))}</div>
-            <div class="bank-tab-sub tabular">+${escapeHtml(fmtMoney(inc, { decimals: false }))} / −${escapeHtml(fmtMoney(exp, { decimals: false }))}</div>
+            <div class="bank-tab-sub tabular">In: ${escapeHtml(fmtMoney(inc, { decimals: false }))} &middot; Out: ${escapeHtml(fmtMoney(exp, { decimals: false }))}</div>
           </button>
         `;
       })
@@ -1033,7 +1033,7 @@
     const exp = items.filter((e) => e.type === "expense").reduce((s, e) => s + Number(e.amount || 0), 0);
 
     $("ledgerTitle").textContent = state.filters.account === "All" ? "Transactions (All Banks)" : `${state.filters.account} Sheet`;
-    $("ledgerSummary").textContent = `${items.length} transaction${items.length === 1 ? "" : "s"} • +${fmtMoney(inc, { decimals: false })} income • −${fmtMoney(exp, { decimals: false })} expense`;
+    $("ledgerSummary").textContent = `${items.length} transaction${items.length === 1 ? "" : "s"} • Income: ${fmtMoney(inc, { decimals: false })} • Expense: ${fmtMoney(exp, { decimals: false })}`;
 
     const hasFilters = state.filters.category !== "All" || state.filters.type !== "all" || Boolean(state.filters.search) || Boolean(state.filters.date);
     $("clearFiltersBtn").classList.toggle("hidden", !hasFilters);
@@ -1060,14 +1060,16 @@
           <div class="empty-actions">
             ${
               state.expenses.length === 0
-                ? `<button type="button" class="btn btn-primary btn-sm" id="emptyAddBtn">+ Add First Entry</button>
+                ? `<button type="button" class="btn btn-income btn-sm" id="emptyIncomeBtn">Add Income</button>
+                   <button type="button" class="btn btn-expense btn-sm" id="emptyExpenseBtn">Add Expense</button>
                    <button type="button" class="btn btn-ghost btn-sm" id="emptySampleBtn">Load Sample Data</button>`
                 : `<button type="button" class="btn btn-ghost btn-sm" id="emptyResetBtn">Clear Filters</button>`
             }
           </div>
         </div>
       `;
-      $("emptyAddBtn")?.addEventListener("click", () => openExpenseModal());
+      $("emptyIncomeBtn")?.addEventListener("click", () => openExpenseModal("", "income"));
+      $("emptyExpenseBtn")?.addEventListener("click", () => openExpenseModal("", "expense"));
       $("emptySampleBtn")?.addEventListener("click", loadSampleData);
       $("emptyResetBtn")?.addEventListener("click", clearFilters);
       return;
@@ -1115,6 +1117,7 @@
         <div class="tx-main">
           <div class="tx-title">${escapeHtml(e.title)}</div>
           <div class="tx-meta">
+            <span class="badge ${isInc ? "badge-emerald" : "badge-rose"}">${isInc ? "Income" : "Expense"}</span>
             <span class="bank-pill" style="background:${bank.color}22;color:${bank.color}">${escapeHtml(bank.name)}</span>
             <span>${escapeHtml(e.category)}</span>
             <span>&middot;</span>
@@ -1123,7 +1126,7 @@
             ${e.notes ? `<span>&middot;</span><span>${escapeHtml(e.notes)}</span>` : ""}
           </div>
         </div>
-        <div class="tx-amount tabular ${isInc ? "income-text" : ""}">${isInc ? "+" : "−"}${escapeHtml(fmtMoney(e.amount))}</div>
+        <div class="tx-amount tabular ${isInc ? "income-text" : "expense-text"}">${escapeHtml(fmtMoney(e.amount))}</div>
         <div class="tx-actions">
           <button type="button" class="tx-btn" data-edit="${escapeHtml(e.id)}" title="Edit" aria-label="Edit">✎</button>
           <button type="button" class="tx-btn" data-dup="${escapeHtml(e.id)}" title="Duplicate" aria-label="Duplicate">⧉</button>
@@ -1171,22 +1174,25 @@
       b.classList.toggle("active", b.dataset.modalType === type);
     });
     populateModalCategories(type, preferredCategory);
-    $("saveExpenseBtn").textContent = $("expId").value
-      ? `Update ${type === "income" ? "Income" : "Expense"}`
-      : `Save ${type === "income" ? "Income" : "Expense"}`;
+    const isEdit = Boolean($("expId").value);
+    $("expenseModalTitle").textContent = `${isEdit ? "Edit" : "Add"} ${type === "income" ? "Income" : "Expense"}`;
+    const saveBtn = $("saveExpenseBtn");
+    saveBtn.textContent = `${isEdit ? "Update" : "Save"} ${type === "income" ? "Income" : "Expense"}`;
+    saveBtn.className = `btn ${type === "income" ? "btn-income" : "btn-expense"}`;
   }
 
-  function openExpenseModal(editId = "") {
+  function openExpenseModal(editId = "", defaultType = "expense") {
     const existing = editId ? state.expenses.find((e) => e.id === editId) : null;
-    $("expenseModalTitle").textContent = existing ? "Edit Transaction" : "Add Transaction";
+    const type = existing ? existing.type : defaultType;
+    $("expenseModalTitle").textContent = existing ? `Edit ${type === "income" ? "Income" : "Expense"}` : `Add ${type === "income" ? "Income" : "Expense"}`;
     $("expId").value = existing ? existing.id : "";
     $("expAmount").value = existing ? existing.amount : "";
     $("expDate").value = existing ? existing.date : state.filters.date || todayIso();
     $("expAccount").value = existing ? existing.account : (state.filters.account !== "All" ? state.filters.account : "SBI");
     $("expTitle").value = existing ? existing.title : "";
-    $("expPayment").value = existing ? existing.payment || "UPI" : "UPI";
+    $("expPayment").value = existing ? existing.payment || "UPI" : (type === "income" ? "NEFT / RTGS" : "UPI");
     $("expNotes").value = existing ? existing.notes || "" : "";
-    setModalType(existing ? existing.type : "expense", existing ? existing.category : "");
+    setModalType(type, existing ? existing.category : "");
     openModal("expenseModal");
     setTimeout(() => $("expAmount").focus(), 40);
   }
@@ -1212,8 +1218,8 @@
     }
     persistState();
     renderAll();
-    const sign = tx.type === "income" ? "+" : "−";
-    showToast(`Logged ${sign}${fmtMoney(tx.amount)} in ${tx.account} — ${tx.title}`);
+    const label = tx.type === "income" ? "Income" : "Expense";
+    showToast(`Logged ${label}: ${fmtMoney(tx.amount)} in ${tx.account} — ${tx.title}`);
   }
 
   function duplicateEntry(id) {
@@ -1296,7 +1302,8 @@
       const bank = getBank(parsed.account);
       preview.classList.remove("hidden");
       preview.innerHTML = `
-        <span class="badge ${parsed.type === "income" ? "badge-emerald" : "badge-rose"} tabular">${parsed.type === "income" ? "+" : "−"}${escapeHtml(fmtMoney(parsed.amount))}</span>
+        <span class="badge ${parsed.type === "income" ? "badge-emerald" : "badge-rose"}">${parsed.type === "income" ? "Income" : "Expense"}</span>
+        <span class="badge ${parsed.type === "income" ? "badge-emerald" : "badge-rose"} tabular">${escapeHtml(fmtMoney(parsed.amount))}</span>
         <span class="bank-pill" style="background:${bank.color}22;color:${bank.color}">${escapeHtml(bank.name)}</span>
         <span class="badge badge-neutral">${escapeHtml(parsed.title)}</span>
         <span class="badge badge-indigo">${escapeHtml(cat.emoji)} ${escapeHtml(parsed.category)}</span>
@@ -1317,7 +1324,8 @@
     });
 
     // Header actions
-    $("openAddModalBtn").addEventListener("click", () => openExpenseModal());
+    $("openIncomeModalBtn").addEventListener("click", () => openExpenseModal("", "income"));
+    $("openExpenseModalBtn").addEventListener("click", () => openExpenseModal("", "expense"));
     $("exportXlsxBtn").addEventListener("click", downloadXlsx);
     $("downloadXlsxModalBtn").addEventListener("click", downloadXlsx);
     $("themeToggleBtn").addEventListener("click", () => {

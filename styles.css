@@ -228,6 +228,18 @@ html, body {
   box-shadow: 0 8px 20px rgba(16, 185, 129, 0.25);
 }
 .btn-primary:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.06); }
+.btn-income {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #fff;
+  box-shadow: 0 8px 20px rgba(16, 185, 129, 0.24);
+}
+.btn-income:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.06); }
+.btn-expense {
+  background: linear-gradient(135deg, #f43f5e, #e11d48);
+  color: #fff;
+  box-shadow: 0 8px 20px rgba(244, 63, 94, 0.24);
+}
+.btn-expense:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.06); }
 .btn-quick {
   background: linear-gradient(135deg, #6366f1, #4f46e5);
   color: #fff;

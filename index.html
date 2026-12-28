@@ -69,11 +69,18 @@
           </svg>
         </button>
 
-        <button id="openAddModalBtn" class="btn btn-primary">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
-            <path d="M12 5v14M5 12h14"/>
+        <button id="openIncomeModalBtn" class="btn btn-income">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19V5m0 0l-6 6m6-6l6 6"/>
           </svg>
-          <span>Add</span>
+          <span>Add Income</span>
+        </button>
+
+        <button id="openExpenseModalBtn" class="btn btn-expense">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 5v14m0 0l-6-6m6 6l6-6"/>
+          </svg>
+          <span>Add Expense</span>
         </button>
       </div>
     </header>
@@ -214,8 +221,8 @@
         <input type="hidden" id="expId" />
 
         <div class="type-switch" role="group" aria-label="Transaction type">
-          <button type="button" class="type-btn active expense" data-modal-type="expense">− Expense</button>
-          <button type="button" class="type-btn income" data-modal-type="income">+ Income</button>
+          <button type="button" class="type-btn expense active" data-modal-type="expense">Expense (Money Out)</button>
+          <button type="button" class="type-btn income" data-modal-type="income">Income (Money In)</button>
         </div>
         <input type="hidden" id="expType" value="expense" />
 
