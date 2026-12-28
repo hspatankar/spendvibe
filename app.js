@@ -64,6 +64,7 @@
   const state = {
     expenses: [],
     openingBalances: {},
+    deletedIds: [],
     settings: defaultSettings(),
     filters: {
       account: "All", // All | SBI | HDFC | Janata Sahakari
@@ -78,6 +79,8 @@
     },
     driveUiState: "disconnected",
     syncTimer: null,
+    syncInFlight: false,
+    lastAutoPullAt: 0,
     serverOnline: false,
   };
 
@@ -253,8 +256,9 @@
         state.serverOnline = true;
         state.settings = { ...defaultSettings(), ...(data.settings || {}) };
         state.openingBalances = normalizeOpeningBalances(data.openingBalances);
+        state.deletedIds = Array.isArray(data.deletedIds) ? data.deletedIds : [];
         state.expenses = (Array.isArray(data.expenses) ? data.expenses : []).map(normalizeEntry);
-        localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify({ expenses: state.expenses, openingBalances: state.openingBalances, settings: state.settings }));
+        localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify({ expenses: state.expenses, openingBalances: state.openingBalances, deletedIds: state.deletedIds, settings: state.settings }));
         return;
       }
     } catch {
@@ -266,6 +270,7 @@
       if (cached) {
         state.settings = { ...defaultSettings(), ...(cached.settings || {}) };
         state.openingBalances = normalizeOpeningBalances(cached.openingBalances);
+        state.deletedIds = Array.isArray(cached.deletedIds) ? cached.deletedIds : [];
         state.expenses = (Array.isArray(cached.expenses) ? cached.expenses : []).map(normalizeEntry);
       }
     } catch {
@@ -274,7 +279,7 @@
   }
 
   function persistState({ triggerSync = true } = {}) {
-    const payload = { expenses: state.expenses, openingBalances: state.openingBalances, settings: state.settings };
+    const payload = { expenses: state.expenses, openingBalances: state.openingBalances, deletedIds: state.deletedIds.slice(-300), settings: state.settings };
     localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(payload));
     if (state.serverOnline) {
       fetch("/api/state", {
@@ -638,7 +643,7 @@
     }
   }
 
-  async function importXlsxBuffer(buffer, sourceLabel = "file") {
+  async function parseIncomingBuffer(buffer) {
     let incoming = [];
     let incomingOb = {};
     if (state.serverOnline) {
@@ -656,14 +661,46 @@
       incoming = parsed.expenses.map(normalizeEntry);
       incomingOb = normalizeOpeningBalances(parsed.openingBalances);
     }
+    return { incoming, incomingOb };
+  }
+
+  function mergeRemoteData(incoming, incomingOb, { respectDeletes = true } = {}) {
+    const deletedSet = respectDeletes ? new Set(state.deletedIds) : new Set();
     const byId = new Map(state.expenses.map((e) => [e.id, e]));
-    let added = 0;
+    let addedFromRemote = 0;
     for (const item of incoming) {
-      if (!byId.has(item.id)) added++;
-      byId.set(item.id, item);
+      if (deletedSet.has(item.id)) continue;
+      if (!byId.has(item.id)) {
+        byId.set(item.id, item);
+        addedFromRemote++;
+      } else {
+        // Prefer local entry if local was explicitly saved later; otherwise keep remote
+        const local = byId.get(item.id);
+        const lTime = String(local.updatedAt || local.createdAt || "");
+        const rTime = String(item.updatedAt || item.createdAt || "");
+        if (rTime > lTime) byId.set(item.id, item);
+      }
     }
     state.expenses = Array.from(byId.values());
-    Object.assign(state.openingBalances, incomingOb);
+
+    // Merge opening balances without wiping non-zero local entries
+    for (const [m, bmap] of Object.entries(incomingOb || {})) {
+      if (!state.openingBalances[m]) {
+        state.openingBalances[m] = bmap;
+      } else {
+        for (const acc of ["SBI", "HDFC", "Janata Sahakari"]) {
+          if (!state.openingBalances[m][acc] && bmap[acc]) {
+            state.openingBalances[m][acc] = bmap[acc];
+          }
+        }
+      }
+    }
+    return addedFromRemote;
+  }
+
+  async function importXlsxBuffer(buffer, sourceLabel = "file") {
+    const { incoming, incomingOb } = await parseIncomingBuffer(buffer);
+    const added = mergeRemoteData(incoming, incomingOb, { respectDeletes: false });
     persistState({ triggerSync: false });
     renderAll();
     const obCount = Object.keys(incomingOb).length;
@@ -729,26 +766,59 @@
     }
   }
 
-  async function pushToDrive({ silent = false } = {}) {
+  // Safe 2-way merge sync: always pull remote Drive sheet & merge before pushing back,
+  // so entries added on mobile never get overwritten by desktop (and vice versa).
+  async function pushToDrive({ silent = false, pullOnly = false } = {}) {
+    if (state.syncInFlight) return;
+    state.syncInFlight = true;
     try {
-      setDriveUiState("syncing", "Drive: Syncing…");
-      const blob = await buildXlsxBlob();
-      await drive.uploadXlsx(blob, state.settings.driveFileName, state.settings.driveFolderName);
+      setDriveUiState("syncing", pullOnly ? "Drive: Checking…" : "Drive: Syncing…");
+      let mergedNew = 0;
+      try {
+        const buf = await drive.downloadXlsx(state.settings.driveFileName, state.settings.driveFolderName);
+        const { incoming, incomingOb } = await parseIncomingBuffer(buf);
+        mergedNew = mergeRemoteData(incoming, incomingOb, { respectDeletes: true });
+        if (mergedNew > 0) {
+          persistState({ triggerSync: false });
+          renderAll();
+        }
+      } catch (pullErr) {
+        if (pullErr?.code === "TOKEN_EXPIRED") throw pullErr;
+        // FILE_NOT_FOUND is expected the very first time we create the sheet
+        if (pullErr?.code !== "FILE_NOT_FOUND" && pullOnly) throw pullErr;
+      }
+
+      if (!pullOnly) {
+        const blob = await buildXlsxBlob();
+        await drive.uploadXlsx(blob, state.settings.driveFileName, state.settings.driveFolderName);
+        state.deletedIds = [];
+        persistState({ triggerSync: false });
+      }
+      state.lastAutoPullAt = Date.now();
       setDriveUiState("synced", "Drive: Synced");
-      if (!silent) showToast(`Synced ${state.settings.driveFileName} (5 sheets) to Google Drive`);
+      if (!silent) {
+        const note = mergedNew > 0 ? ` (${mergedNew} pulled from other device)` : "";
+        showToast(`${pullOnly ? "Checked" : "Synced"} ${state.settings.driveFileName}${note}`);
+      } else if (mergedNew > 0) {
+        showToast(`Synced ${mergedNew} new entry${mergedNew === 1 ? "" : "s"} from Google Drive`);
+      }
     } catch (err) {
       if (err?.code === "TOKEN_EXPIRED") {
         setDriveUiState("pending", "Drive: Reconnect");
-        showToast("Drive session expired (~1 hr limit)", {
-          type: "ok",
-          actionLabel: "Reconnect",
-          timeout: 6500,
-          onAction: quickReconnectAndPush,
-        });
+        if (!silent) {
+          showToast("Drive session expired (~1 hr limit)", {
+            type: "ok",
+            actionLabel: "Reconnect",
+            timeout: 6500,
+            onAction: quickReconnectAndPush,
+          });
+        }
         return;
       }
       setDriveUiState("error", "Drive: Error");
-      showToast(err.message || "Google Drive sync failed", { type: "err", timeout: 5200 });
+      if (!silent) showToast(err.message || "Google Drive sync failed", { type: "err", timeout: 5200 });
+    } finally {
+      state.syncInFlight = false;
     }
   }
 
@@ -1485,12 +1555,14 @@
     const idx = state.expenses.findIndex((e) => e.id === id);
     if (idx === -1) return;
     const [removed] = state.expenses.splice(idx, 1);
+    if (!state.deletedIds.includes(id)) state.deletedIds.push(id);
     persistState();
     renderAll();
     showToast(`Deleted ${removed.title}`, {
       actionLabel: "Undo",
       timeout: 5500,
       onAction: () => {
+        state.deletedIds = state.deletedIds.filter((x) => x !== id);
         state.expenses.splice(Math.min(idx, state.expenses.length), 0, removed);
         persistState();
         renderAll();
@@ -1657,7 +1729,7 @@
       if (id) {
         const idx = state.expenses.findIndex((x) => x.id === id);
         if (idx !== -1) {
-          state.expenses[idx] = normalizeEntry({ ...state.expenses[idx], ...payload });
+          state.expenses[idx] = normalizeEntry({ ...state.expenses[idx], ...payload, updatedAt: new Date().toISOString() });
           persistState();
           renderAll();
           showToast(`Updated ${payload.title}`);
@@ -1682,9 +1754,9 @@
 
     $("loadSampleBtn").addEventListener("click", loadSampleData);
     $("clearAllBtn").addEventListener("click", () => {
-      if (!confirm("Delete ALL locally saved income & expenses?")) return;
+      if (!confirm("Delete ALL locally saved income & expenses? (Your Google Drive sheet is kept safe until you manually sync.)")) return;
       state.expenses = [];
-      persistState();
+      persistState({ triggerSync: false });
       renderAll();
       closeModal("settingsModal");
       showToast("Cleared all data");
@@ -1805,6 +1877,17 @@
     bindEvents();
     hydrateDriveStatus();
     renderAll();
+
+    // Auto-pull latest entries from Google Drive on open when session is active
+    if (drive.isConnected()) {
+      pushToDrive({ silent: true });
+    }
+    // Auto-sync when returning to tab / mobile PWA (throttled to every 30s)
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && drive.isConnected() && Date.now() - state.lastAutoPullAt > 30_000) {
+        pushToDrive({ silent: true });
+      }
+    });
   }
 
   init();

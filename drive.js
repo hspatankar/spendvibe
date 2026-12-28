@@ -351,7 +351,9 @@
       const folderId = await this.ensureFolder(folderName);
       const existing = await this.findWorkbookFile(fileName, folderId);
       if (!existing?.id) {
-        throw new Error(`No file named "${ensureXlsxExt(fileName)}" found in Google Drive yet.`);
+        const err = new Error(`No file named "${ensureXlsxExt(fileName)}" found in Google Drive yet.`);
+        err.code = "FILE_NOT_FOUND";
+        throw err;
       }
       const res = await fetch(
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(existing.id)}?alt=media`,
