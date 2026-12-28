@@ -535,6 +535,48 @@
     });
   }
 
+  function parseMoneyValue(raw) {
+    if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+    let s = String(raw ?? "").trim();
+    if (!s) return 0;
+    // Remove currency labels like "Rs.", "INR", "₹", "$", commas, spaces
+    s = s.replace(/(?:^|\s)rs\.?\s*/gi, " ").replace(/\b(inr|usd|eur|gbp|jpy)\b/gi, "").replace(/[^0-9.\-]/g, "");
+    // Guard against stray leading dot left behind after prefix stripping
+    const firstDot = s.indexOf(".");
+    if (firstDot !== -1 && s.lastIndexOf(".") !== firstDot) {
+      const parts = s.split(".");
+      s = parts.slice(0, -1).join("") + "." + parts[parts.length - 1];
+    }
+    const n = parseFloat(s);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function parseFlexDate(raw) {
+    if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+      return `${raw.getFullYear()}-${String(raw.getMonth() + 1).padStart(2, "0")}-${String(raw.getDate()).padStart(2, "0")}`;
+    }
+    const s = String(raw ?? "").trim();
+    if (/^\d+(\.\d+)?$/.test(s)) {
+      const serial = Math.floor(parseFloat(s));
+      if (serial > 1 && serial < 100000) {
+        const d = new Date(Date.UTC(1899, 11, 30) + serial * 86400000);
+        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+      }
+    }
+    const iso = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+    if (iso) {
+      return `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`;
+    }
+    const dmy = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+    if (dmy) {
+      const p1 = Number(dmy[1]), p2 = Number(dmy[2]);
+      const day = p2 > 12 ? p2 : p1;
+      const mon = p2 > 12 ? p1 : p2;
+      return `${dmy[3]}-${String(mon).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+    return todayIso();
+  }
+
   function parseXlsxBufferClientSide(buffer) {
     if (!window.XLSX) {
       throw new Error("Spreadsheet library did not load. Check your internet connection and reload.");
@@ -552,9 +594,9 @@
         const m = String(norm["month"] || "").trim().slice(0, 7);
         if (/^\d{4}-\d{2}$/.test(m)) {
           openingBalances[m] = {
-            SBI: Math.round((parseFloat(String(norm["sbi"] || "").replace(/[^0-9.\-]/g, "")) || 0) * 100) / 100,
-            HDFC: Math.round((parseFloat(String(norm["hdfc"] || "").replace(/[^0-9.\-]/g, "")) || 0) * 100) / 100,
-            "Janata Sahakari": Math.round((parseFloat(String(norm["janata sahakari"] || "").replace(/[^0-9.\-]/g, "")) || 0) * 100) / 100,
+            SBI: Math.round(parseMoneyValue(norm["sbi"]) * 100) / 100,
+            HDFC: Math.round(parseMoneyValue(norm["hdfc"]) * 100) / 100,
+            "Janata Sahakari": Math.round(parseMoneyValue(norm["janata sahakari"]) * 100) / 100,
           };
         }
       });
@@ -584,8 +626,8 @@
         const categoryRaw = String(norm["category"] ?? "").trim();
 
         if (hasSplit) {
-          const inc = parseFloat(String(norm["income"] ?? "").replace(/[^0-9.\-]/g, "")) || 0;
-          const exp = parseFloat(String(norm["expense"] ?? "").replace(/[^0-9.\-]/g, "")) || 0;
+          const inc = parseMoneyValue(norm["income"]);
+          const exp = parseMoneyValue(norm["expense"]);
           if (inc > 0 && exp <= 0) {
             type = "income";
             amount = inc;
@@ -596,17 +638,12 @@
             return;
           }
         } else {
-          amount = parseFloat(String(norm["amount"] ?? norm["cost"] ?? norm["price"] ?? "").replace(/[^0-9.\-]/g, "")) || 0;
+          amount = parseMoneyValue(norm["amount"] ?? norm["cost"] ?? norm["price"]);
           if (amount <= 0) return;
           type = normalizeType(norm["type"], categoryRaw);
         }
 
-        let dateIso = todayIso();
-        if (rawDate instanceof Date && !Number.isNaN(rawDate.getTime())) {
-          dateIso = `${rawDate.getFullYear()}-${String(rawDate.getMonth() + 1).padStart(2, "0")}-${String(rawDate.getDate()).padStart(2, "0")}`;
-        } else if (/^\d{4}-\d{2}-\d{2}/.test(String(rawDate))) {
-          dateIso = String(rawDate).slice(0, 10);
-        }
+        const dateIso = parseFlexDate(rawDate);
         const category = categoryRaw || (type === "income" ? "Other Income" : "Other");
         const title = String(norm["title"] ?? norm["description"] ?? norm["item"] ?? "").trim();
         const account = normalizeAccount(norm["account"] || norm["bank"] || defaultAcc);
@@ -844,6 +881,14 @@
           respectDeletes: true,
           preferRemote: pullOnly,
         });
+        // If current selected month has no entries but other months do, auto-jump to latest month with data
+        if (state.filters.month && state.expenses.length > 0 && !state.expenses.some((e) => (e.date || "").startsWith(state.filters.month))) {
+          const latest = state.expenses.map((e) => (e.date || "").slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)).sort().pop();
+          if (latest) {
+            state.filters.month = latest;
+            $("monthFilter").value = latest;
+          }
+        }
         persistState({ triggerSync: false, skipLocalData: pullOnly });
         renderAll();
       } catch (pullErr) {
@@ -868,8 +913,13 @@
       setDriveUiState("synced", "Drive: Synced");
       if (!silent) {
         const cacheMsg = state.settings.clearAfterSync ? " • browser memory cleared" : "";
-        const note = mergedChanges > 0 ? ` (${mergedChanges} updated from sheet)` : " (up to date)";
-        showToast(`${pullOnly ? "Pulled from Drive" : "Synced " + state.settings.driveFileName}${note}${cacheMsg}`);
+        const bankBreakdown = BANK_ACCOUNTS.map((b) => {
+          const n = state.expenses.filter((e) => e.account === b.name).length;
+          return n > 0 ? `${b.name}: ${n}` : "";
+        }).filter(Boolean).join(", ");
+        const totalMsg = bankBreakdown ? ` [${bankBreakdown}]` : "";
+        const note = mergedChanges > 0 ? ` (${mergedChanges} updated)` : " (up to date)";
+        showToast(`${pullOnly ? "Pulled" : "Synced"} ${state.expenses.length} rows${totalMsg}${note}${cacheMsg}`, { timeout: 5200 });
       } else if (mergedChanges > 0) {
         showToast(`Pulled ${mergedChanges} update${mergedChanges === 1 ? "" : "s"} from Google Drive`);
       }
@@ -1417,22 +1467,53 @@
 
     const list = $("ledgerList");
     if (items.length === 0) {
+      const otherMonthCount = state.filters.month
+        ? state.expenses.filter((e) => !(e.date || "").startsWith(state.filters.month)).length
+        : 0;
+      const needsReconnect = state.expenses.length === 0 && !drive.isConnected() && drive.isConfigured() && Boolean(drive.fileId);
       list.innerHTML = `
         <div class="empty-state">
-          <div class="empty-emoji">${state.expenses.length === 0 ? "✨" : "🔍"}</div>
-          <h3>${state.expenses.length === 0 ? "Track income & expenses across all 3 banks" : "No matching transactions"}</h3>
-          <p>${state.expenses.length === 0 ? 'Try "65000 salary sbi", "420 interest hdfc", or "250 coffee janata upi" above.' : "Try clearing your search or bank/category filter."}</p>
+          <div class="empty-emoji">${needsReconnect ? "🔄" : state.expenses.length === 0 ? "✨" : "🔍"}</div>
+          <h3>${
+            needsReconnect
+              ? "Reconnect to load your Google Drive sheet"
+              : otherMonthCount > 0
+                ? `${otherMonthCount} transaction${otherMonthCount === 1 ? "" : "s"} in other months`
+                : state.expenses.length === 0
+                  ? "Track income & expenses across all 3 banks"
+                  : "No matching transactions"
+          }</h3>
+          <p>${
+            needsReconnect
+              ? "Browser memory was cleared after your last sync. Tap below to pull your latest sheet data."
+              : otherMonthCount > 0
+                ? `Nothing found in ${fmtMonthLabel(state.filters.month)}. Switch months or view all months.`
+                : state.expenses.length === 0
+                  ? 'Try "65000 salary sbi", "420 interest hdfc", or "250 coffee janata upi" above.'
+                  : "Try clearing your search or bank/category filter."
+          }</p>
           <div class="empty-actions">
             ${
-              state.expenses.length === 0
-                ? `<button type="button" class="btn btn-income btn-sm" id="emptyIncomeBtn">Add Income</button>
-                   <button type="button" class="btn btn-expense btn-sm" id="emptyExpenseBtn">Add Expense</button>
-                   <button type="button" class="btn btn-ghost btn-sm" id="emptySampleBtn">Load Sample Data</button>`
-                : `<button type="button" class="btn btn-ghost btn-sm" id="emptyResetBtn">Clear Filters</button>`
+              needsReconnect
+                ? `<button type="button" class="btn btn-primary btn-sm" id="emptyReconnectBtn">Reconnect &amp; Pull Sheet</button>`
+                : otherMonthCount > 0
+                  ? `<button type="button" class="btn btn-primary btn-sm" id="emptyAllMonthsBtn">Show All Months</button>
+                     <button type="button" class="btn btn-ghost btn-sm" id="emptyResetBtn">Clear Filters</button>`
+                  : state.expenses.length === 0
+                    ? `<button type="button" class="btn btn-income btn-sm" id="emptyIncomeBtn">Add Income</button>
+                       <button type="button" class="btn btn-expense btn-sm" id="emptyExpenseBtn">Add Expense</button>
+                       <button type="button" class="btn btn-ghost btn-sm" id="emptySampleBtn">Load Sample Data</button>`
+                    : `<button type="button" class="btn btn-ghost btn-sm" id="emptyResetBtn">Clear Filters</button>`
             }
           </div>
         </div>
       `;
+      $("emptyReconnectBtn")?.addEventListener("click", quickReconnectAndPull);
+      $("emptyAllMonthsBtn")?.addEventListener("click", () => {
+        state.filters.month = "";
+        $("monthFilter").value = "";
+        clearFilters();
+      });
       $("emptyIncomeBtn")?.addEventListener("click", () => openExpenseModal("", "income"));
       $("emptyExpenseBtn")?.addEventListener("click", () => openExpenseModal("", "expense"));
       $("emptySampleBtn")?.addEventListener("click", loadSampleData);
