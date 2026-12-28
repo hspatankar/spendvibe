@@ -1,0 +1,17 @@
+{
+  "name": "SpendVibe — Daily Expense Flow",
+  "short_name": "SpendVibe",
+  "description": "Daily expense tracker synced to a multi-sheet .xlsx workbook in Google Drive.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#080a0f",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
