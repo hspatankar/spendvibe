@@ -63,6 +63,7 @@
 
   const state = {
     expenses: [],
+    openingBalances: {},
     settings: defaultSettings(),
     filters: {
       account: "All", // All | SBI | HDFC | Janata Sahakari
@@ -202,6 +203,47 @@
     setTimeout(() => el.remove(), timeout);
   }
 
+  function normalizeOpeningBalances(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    for (const [m, bmap] of Object.entries(raw)) {
+      const mk = String(m || "").trim().slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(mk) || !bmap || typeof bmap !== "object") continue;
+      out[mk] = {
+        SBI: Math.round((Number(bmap["SBI"]) || 0) * 100) / 100,
+        HDFC: Math.round((Number(bmap["HDFC"]) || 0) * 100) / 100,
+        "Janata Sahakari": Math.round((Number(bmap["Janata Sahakari"]) || 0) * 100) / 100,
+      };
+    }
+    return out;
+  }
+
+  function prevMonthKey(ym) {
+    if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return "";
+    const [y, m] = ym.split("-").map(Number);
+    const d = new Date(y, m - 2, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  function getOpeningFor(month, account) {
+    const m = month || state.filters.month || todayIso().slice(0, 7);
+    const bmap = state.openingBalances[m] || {};
+    if (account === "All") {
+      return (Number(bmap["SBI"]) || 0) + (Number(bmap["HDFC"]) || 0) + (Number(bmap["Janata Sahakari"]) || 0);
+    }
+    return Number(bmap[account]) || 0;
+  }
+
+  function getClosingFor(month, account) {
+    const open = getOpeningFor(month, account);
+    const items = state.expenses.filter(
+      (e) => (e.date || "").startsWith(month) && (account === "All" || e.account === account)
+    );
+    const inc = items.filter((e) => e.type === "income").reduce((s, e) => s + Number(e.amount || 0), 0);
+    const exp = items.filter((e) => e.type === "expense").reduce((s, e) => s + Number(e.amount || 0), 0);
+    return Math.round((open + inc - exp) * 100) / 100;
+  }
+
   /* Persistence */
   async function loadInitialState() {
     try {
@@ -210,8 +252,9 @@
         const data = await res.json();
         state.serverOnline = true;
         state.settings = { ...defaultSettings(), ...(data.settings || {}) };
+        state.openingBalances = normalizeOpeningBalances(data.openingBalances);
         state.expenses = (Array.isArray(data.expenses) ? data.expenses : []).map(normalizeEntry);
-        localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify({ expenses: state.expenses, settings: state.settings }));
+        localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify({ expenses: state.expenses, openingBalances: state.openingBalances, settings: state.settings }));
         return;
       }
     } catch {
@@ -222,6 +265,7 @@
       const cached = JSON.parse(localStorage.getItem(LOCAL_STATE_KEY) || "null");
       if (cached) {
         state.settings = { ...defaultSettings(), ...(cached.settings || {}) };
+        state.openingBalances = normalizeOpeningBalances(cached.openingBalances);
         state.expenses = (Array.isArray(cached.expenses) ? cached.expenses : []).map(normalizeEntry);
       }
     } catch {
@@ -230,7 +274,7 @@
   }
 
   function persistState({ triggerSync = true } = {}) {
-    const payload = { expenses: state.expenses, settings: state.settings };
+    const payload = { expenses: state.expenses, openingBalances: state.openingBalances, settings: state.settings };
     localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(payload));
     if (state.serverOnline) {
       fetch("/api/state", {
@@ -254,7 +298,7 @@
     }, 1100);
   }
 
-  /* Multi-sheet Client-Side .xlsx Builder (Summary + SBI + HDFC + Janata Sahakari) */
+  /* Multi-sheet Client-Side .xlsx Builder (Summary + Opening Balances + SBI + HDFC + Janata Sahakari) */
   function buildXlsxBlobClientSide() {
     if (!window.XLSX) {
       throw new Error("Spreadsheet library did not load. Check your internet connection and reload.");
@@ -262,6 +306,29 @@
     const XLSX = window.XLSX;
     const wb = XLSX.utils.book_new();
     const bankNames = BANK_ACCOUNTS.map((b) => b.name);
+
+    const monthSet = new Set(Object.keys(state.openingBalances));
+    for (const e of state.expenses) {
+      if (e.date && /^\d{4}-\d{2}/.test(e.date)) monthSet.add(e.date.slice(0, 7));
+    }
+    if (monthSet.size === 0) monthSet.add(todayIso().slice(0, 7));
+    const months = Array.from(monthSet).sort();
+    const latestMonth = months[months.length - 1];
+
+    // Sheet 2: Opening Balances
+    const obAoa = [["Month", "SBI", "HDFC", "Janata Sahakari", "Total Opening"]];
+    months.forEach((m, i) => {
+      const r = i + 2;
+      const bm = state.openingBalances[m] || {};
+      const sbi = Number(bm["SBI"]) || 0;
+      const hdfc = Number(bm["HDFC"]) || 0;
+      const jsb = Number(bm["Janata Sahakari"]) || 0;
+      obAoa.push([m, sbi, hdfc, jsb, { f: `SUM(B${r}:D${r})`, v: Math.round((sbi + hdfc + jsb) * 100) / 100 }]);
+    });
+    const wsOb = XLSX.utils.aoa_to_sheet(obAoa);
+    wsOb["!cols"] = [{ wch: 14 }, { wch: 16 }, { wch: 16 }, { wch: 19 }, { wch: 17 }];
+    wsOb["!autofilter"] = { ref: `A1:E${Math.max(1, months.length + 1)}` };
+    const obLastRow = Math.max(1, months.length + 1);
 
     const bankStats = {};
     const bankSheets = {};
@@ -319,21 +386,47 @@
       bankStats[acc] = { count: rows.length, lastRow: Math.max(1, rows.length + 1), incTotal, expTotal };
     }
 
-    // Sheet 1: Summary
+    // Sheet 1: Summary (Latest Month Closing Balance + All-Time Bank Totals + Categories)
     const sumAoa = [
-      ["SpendVibe — Bank Account Summary"],
+      [`Monthly Balance Summary (${latestMonth})`],
       [],
-      ["Bank Account", "Transactions", "Total Income", "Total Expense", "Net Balance"],
+      ["Bank Account", "Opening Balance", "Month Income", "Month Expense", "Closing Balance"],
     ];
-    let grandCount = 0;
-    let grandInc = 0;
-    let grandExp = 0;
+    let mOpenTot = 0, mIncTot = 0, mExpTot = 0;
     bankNames.forEach((acc, i) => {
-      const r = i + 4;
+      const r = 4 + i;
+      const openVal = getOpeningFor(latestMonth, acc);
+      const mItems = state.expenses.filter((e) => e.account === acc && (e.date || "").startsWith(latestMonth));
+      const mInc = mItems.filter((e) => e.type === "income").reduce((s, e) => s + Number(e.amount || 0), 0);
+      const mExp = mItems.filter((e) => e.type === "expense").reduce((s, e) => s + Number(e.amount || 0), 0);
+      mOpenTot += openVal; mIncTot += mInc; mExpTot += mExp;
+      const obCol = ["B", "C", "D"][i];
+      sumAoa.push([
+        acc,
+        { f: `SUMIF('Opening Balances'!$A$2:$A$${obLastRow},"${latestMonth}",'Opening Balances'!$${obCol}$2:$${obCol}$${obLastRow})`, v: openVal },
+        Math.round(mInc * 100) / 100,
+        Math.round(mExp * 100) / 100,
+        { f: `B${r}+C${r}-D${r}`, v: Math.round((openVal + mInc - mExp) * 100) / 100 },
+      ]);
+    });
+    const mTotR = 4 + bankNames.length;
+    sumAoa.push([
+      `TOTAL (${latestMonth})`,
+      { f: `SUM(B4:B${mTotR - 1})`, v: Math.round(mOpenTot * 100) / 100 },
+      { f: `SUM(C4:C${mTotR - 1})`, v: Math.round(mIncTot * 100) / 100 },
+      { f: `SUM(D4:D${mTotR - 1})`, v: Math.round(mExpTot * 100) / 100 },
+      { f: `B${mTotR}+C${mTotR}-D${mTotR}`, v: Math.round((mOpenTot + mIncTot - mExpTot) * 100) / 100 },
+    ]);
+
+    sumAoa.push([]);
+    sumAoa.push(["All-Time Bank Totals"]);
+    const allHdrRow = mTotR + 3;
+    sumAoa.push(["Bank Account", "Transactions", "Total Income", "Total Expense", "Net Cashflow"]);
+    let grandCount = 0, grandInc = 0, grandExp = 0;
+    bankNames.forEach((acc, i) => {
+      const r = allHdrRow + 1 + i;
       const st = bankStats[acc];
-      grandCount += st.count;
-      grandInc += st.incTotal;
-      grandExp += st.expTotal;
+      grandCount += st.count; grandInc += st.incTotal; grandExp += st.expTotal;
       const ref = acc.includes(" ") ? `'${acc}'` : acc;
       if (st.count > 0) {
         sumAoa.push([
@@ -347,13 +440,13 @@
         sumAoa.push([acc, 0, 0, 0, { f: `C${r}-D${r}`, v: 0 }]);
       }
     });
-    const totR = 4 + bankNames.length;
+    const aTotR = allHdrRow + 1 + bankNames.length;
     sumAoa.push([
       "ALL BANKS TOTAL",
-      { f: `SUM(B4:B${totR - 1})`, v: grandCount },
-      { f: `SUM(C4:C${totR - 1})`, v: Math.round(grandInc * 100) / 100 },
-      { f: `SUM(D4:D${totR - 1})`, v: Math.round(grandExp * 100) / 100 },
-      { f: `C${totR}-D${totR}`, v: Math.round((grandInc - grandExp) * 100) / 100 },
+      { f: `SUM(B${allHdrRow + 1}:B${aTotR - 1})`, v: grandCount },
+      { f: `SUM(C${allHdrRow + 1}:C${aTotR - 1})`, v: Math.round(grandInc * 100) / 100 },
+      { f: `SUM(D${allHdrRow + 1}:D${aTotR - 1})`, v: Math.round(grandExp * 100) / 100 },
+      { f: `C${aTotR}-D${aTotR}`, v: Math.round((grandInc - grandExp) * 100) / 100 },
     ]);
 
     sumAoa.push([]);
@@ -363,8 +456,7 @@
     for (const e of state.expenses) {
       const k = `${e.type}::${e.category}`;
       const cur = catMap.get(k) || { type: e.type, category: e.category, count: 0, total: 0 };
-      cur.count += 1;
-      cur.total += Number(e.amount || 0);
+      cur.count += 1; cur.total += Number(e.amount || 0);
       catMap.set(k, cur);
     }
     Array.from(catMap.values())
@@ -374,9 +466,10 @@
       });
 
     const wsSum = XLSX.utils.aoa_to_sheet(sumAoa);
-    wsSum["!cols"] = [{ wch: 24 }, { wch: 15 }, { wch: 17 }, { wch: 17 }, { wch: 17 }];
+    wsSum["!cols"] = [{ wch: 24 }, { wch: 17 }, { wch: 17 }, { wch: 17 }, { wch: 18 }];
 
     XLSX.utils.book_append_sheet(wb, wsSum, "Summary");
+    XLSX.utils.book_append_sheet(wb, wsOb, "Opening Balances");
     for (const acc of bankNames) {
       XLSX.utils.book_append_sheet(wb, bankSheets[acc], acc);
     }
@@ -393,11 +486,30 @@
     }
     const XLSX = window.XLSX;
     const wb = XLSX.read(buffer, { type: "array", cellDates: true });
+
+    const openingBalances = {};
+    const obName = wb.SheetNames.find((n) => n.trim().toLowerCase() === "opening balances");
+    if (obName) {
+      const obRows = XLSX.utils.sheet_to_json(wb.Sheets[obName], { defval: "" });
+      obRows.forEach((row) => {
+        const norm = {};
+        for (const [k, v] of Object.entries(row)) norm[String(k).trim().toLowerCase()] = v;
+        const m = String(norm["month"] || "").trim().slice(0, 7);
+        if (/^\d{4}-\d{2}$/.test(m)) {
+          openingBalances[m] = {
+            SBI: Math.round((parseFloat(String(norm["sbi"] || "").replace(/[^0-9.\-]/g, "")) || 0) * 100) / 100,
+            HDFC: Math.round((parseFloat(String(norm["hdfc"] || "").replace(/[^0-9.\-]/g, "")) || 0) * 100) / 100,
+            "Janata Sahakari": Math.round((parseFloat(String(norm["janata sahakari"] || "").replace(/[^0-9.\-]/g, "")) || 0) * 100) / 100,
+          };
+        }
+      });
+    }
+
     const bankLower = new Set(["sbi", "hdfc", "janata sahakari"]);
     const bankSheetNames = wb.SheetNames.filter((n) => bankLower.has(n.trim().toLowerCase()));
     const targetNames = bankSheetNames.length
       ? bankSheetNames
-      : wb.SheetNames.filter((n) => !n.toLowerCase().includes("summary"));
+      : wb.SheetNames.filter((n) => !n.toLowerCase().includes("summary") && n.trim().toLowerCase() !== "opening balances");
 
     const parsed = [];
     for (const sheetName of targetNames) {
@@ -457,7 +569,7 @@
         });
       });
     }
-    return parsed;
+    return { expenses: parsed, openingBalances };
   }
 
   async function buildXlsxBlob() {
@@ -467,6 +579,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           expenses: state.expenses,
+          openingBalances: state.openingBalances,
           currency: state.settings.currency,
           fileName: state.settings.driveFileName,
         }),
@@ -491,7 +604,7 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast(`Exported ${name} (Summary, SBI, HDFC, Janata Sahakari)`);
+      showToast(`Exported ${name} (5 sheets with Opening Balances)`);
     } catch (err) {
       showToast(err.message || "Could not export .xlsx", { type: "err" });
     }
@@ -499,6 +612,7 @@
 
   async function importXlsxBuffer(buffer, sourceLabel = "file") {
     let incoming = [];
+    let incomingOb = {};
     if (state.serverOnline) {
       const res = await fetch("/api/import-xlsx", {
         method: "POST",
@@ -508,8 +622,11 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Import failed");
       incoming = (Array.isArray(data.expenses) ? data.expenses : []).map(normalizeEntry);
+      incomingOb = normalizeOpeningBalances(data.openingBalances);
     } else {
-      incoming = parseXlsxBufferClientSide(buffer).map(normalizeEntry);
+      const parsed = parseXlsxBufferClientSide(buffer);
+      incoming = parsed.expenses.map(normalizeEntry);
+      incomingOb = normalizeOpeningBalances(parsed.openingBalances);
     }
     const byId = new Map(state.expenses.map((e) => [e.id, e]));
     let added = 0;
@@ -518,9 +635,11 @@
       byId.set(item.id, item);
     }
     state.expenses = Array.from(byId.values());
+    Object.assign(state.openingBalances, incomingOb);
     persistState({ triggerSync: false });
     renderAll();
-    showToast(`Imported ${incoming.length} rows from ${sourceLabel} (${added} new)`);
+    const obCount = Object.keys(incomingOb).length;
+    showToast(`Imported ${incoming.length} rows (${added} new)${obCount ? ` + ${obCount} opening balance month(s)` : ""} from ${sourceLabel}`);
   }
 
   /* Google Drive UI & Actions */
@@ -552,7 +671,7 @@
       const minsLeft = Math.max(0, Math.round((drive.tokenExpiry - Date.now()) / 60000));
       metaEl.textContent = `${state.settings.driveFolderName} / ${state.settings.driveFileName} • Synced ${when} • Session ~${minsLeft}m left`;
     } else if (mode === "syncing") {
-      titleEl.textContent = "Syncing 4-sheet workbook to Google Drive…";
+      titleEl.textContent = "Syncing 5-sheet workbook to Google Drive…";
       metaEl.textContent = `Uploading ${state.settings.driveFileName}`;
     } else if (mode === "error") {
       titleEl.textContent = "Google Drive sync needs attention";
@@ -588,7 +707,7 @@
       const blob = await buildXlsxBlob();
       await drive.uploadXlsx(blob, state.settings.driveFileName, state.settings.driveFolderName);
       setDriveUiState("synced", "Drive: Synced");
-      if (!silent) showToast(`Synced ${state.settings.driveFileName} (4 sheets) to Google Drive`);
+      if (!silent) showToast(`Synced ${state.settings.driveFileName} (5 sheets) to Google Drive`);
     } catch (err) {
       if (err?.code === "TOKEN_EXPIRED") {
         setDriveUiState("pending", "Drive: Reconnect");
@@ -765,8 +884,20 @@
     $("themeIconMoon").classList.toggle("hidden", !isLight);
   }
 
+  function renderOpeningStrip() {
+    const m = state.filters.month || todayIso().slice(0, 7);
+    const sbi = getOpeningFor(m, "SBI");
+    const hdfc = getOpeningFor(m, "HDFC");
+    const jsb = getOpeningFor(m, "Janata Sahakari");
+    const total = sbi + hdfc + jsb;
+    $("openingStripMonth").textContent = `Opening Balance (${fmtMonthLabel(m)})`;
+    $("openingStripTotal").textContent = fmtMoney(total, { decimals: false });
+    $("openingStripBreakdown").textContent = `SBI: ${fmtMoney(sbi, { decimals: false })} · HDFC: ${fmtMoney(hdfc, { decimals: false })} · Janata Sahakari: ${fmtMoney(jsb, { decimals: false })}`;
+  }
+
   function renderBankTabs() {
     const wrap = $("bankTabs");
+    const m = state.filters.month || todayIso().slice(0, 7);
     const monthItems = getMonthItems();
     const tabs = [
       { name: "All", label: "All Banks", color: "#10b981" },
@@ -776,9 +907,10 @@
     wrap.innerHTML = tabs
       .map((t) => {
         const subset = t.name === "All" ? monthItems : monthItems.filter((e) => e.account === t.name);
+        const openVal = getOpeningFor(m, t.name);
         const inc = subset.filter((e) => e.type === "income").reduce((s, e) => s + Number(e.amount || 0), 0);
         const exp = subset.filter((e) => e.type === "expense").reduce((s, e) => s + Number(e.amount || 0), 0);
-        const net = inc - exp;
+        const closing = openVal + inc - exp;
         const active = state.filters.account === t.name ? "active" : "";
         return `
           <button type="button" class="bank-tab ${active}" data-bank="${escapeHtml(t.name)}" style="--bank-color:${t.color}">
@@ -786,8 +918,8 @@
               <span class="bank-tab-name"><span class="bank-dot"></span>${escapeHtml(t.label)}</span>
               <span class="bank-tab-count">${subset.length} tx</span>
             </div>
-            <div class="bank-tab-net tabular ${net > 0 ? "income-text" : net < 0 ? "expense-text" : ""}">${escapeHtml(fmtMoney(net, { signed: true, decimals: false }))}</div>
-            <div class="bank-tab-sub tabular">In: ${escapeHtml(fmtMoney(inc, { decimals: false }))} &middot; Out: ${escapeHtml(fmtMoney(exp, { decimals: false }))}</div>
+            <div class="bank-tab-net tabular ${closing > 0 ? "income-text" : closing < 0 ? "expense-text" : ""}">${escapeHtml(fmtMoney(closing, { decimals: false }))}</div>
+            <div class="bank-tab-sub tabular">Open: ${escapeHtml(fmtMoney(openVal, { decimals: false }))} &middot; In: ${escapeHtml(fmtMoney(inc, { decimals: false }))} &middot; Out: ${escapeHtml(fmtMoney(exp, { decimals: false }))}</div>
           </button>
         `;
       })
@@ -802,13 +934,16 @@
   }
 
   function renderKpis() {
+    const m = state.filters.month || todayIso().slice(0, 7);
     const scoped = getScopedItems();
     const incItems = scoped.filter((e) => e.type === "income");
     const expItems = scoped.filter((e) => e.type === "expense");
+    const openVal = getOpeningFor(m, state.filters.account);
     const totalInc = incItems.reduce((s, e) => s + Number(e.amount || 0), 0);
     const totalExp = expItems.reduce((s, e) => s + Number(e.amount || 0), 0);
     const net = totalInc - totalExp;
-    const scopeLabel = state.filters.account === "All" ? fmtMonthLabel(state.filters.month) : `${state.filters.account} • ${fmtMonthLabel(state.filters.month)}`;
+    const closing = openVal + net;
+    const scopeLabel = state.filters.account === "All" ? fmtMonthLabel(m) : `${state.filters.account} • ${fmtMonthLabel(m)}`;
 
     $("kpiIncomeValue").textContent = fmtMoney(totalInc);
     $("kpiIncomeBadge").textContent = `${incItems.length} tx`;
@@ -825,20 +960,23 @@
     monthBar.classList.toggle("progress-over", budgetPct > 100);
     $("kpiMonthFoot").textContent = `Budget ${fmtMoney(monthlyBudget)}`;
 
+    $("kpiNetLabel").textContent = openVal !== 0 ? "Closing Balance" : "Net Cashflow";
     const netEl = $("kpiNetValue");
-    netEl.textContent = fmtMoney(net, { signed: true });
-    netEl.className = `kpi-value tabular ${net > 0 ? "income-text" : net < 0 ? "expense-text" : ""}`;
+    netEl.textContent = fmtMoney(closing);
+    netEl.className = `kpi-value tabular ${closing > 0 ? "income-text" : closing < 0 ? "expense-text" : ""}`;
     const savBadge = $("kpiSavingsBadge");
     if (totalInc > 0) {
       const savingsRate = Math.round((net / totalInc) * 100);
       savBadge.textContent = `${savingsRate}% saved`;
       savBadge.className = `badge ${savingsRate >= 0 ? "badge-emerald" : "badge-rose"}`;
-      $("kpiNetFoot").textContent = `Retained from ${fmtMoney(totalInc, { decimals: false })}`;
     } else {
       savBadge.textContent = "—";
       savBadge.className = "badge badge-neutral";
-      $("kpiNetFoot").textContent = "Add income to see savings %";
     }
+    $("kpiNetFoot").textContent =
+      openVal !== 0
+        ? `Open ${fmtMoney(openVal, { decimals: false })} + In − Out`
+        : "Set Opening Balance above to track closing";
 
     const byCat = {};
     for (const e of expItems) byCat[e.category] = (byCat[e.category] || 0) + Number(e.amount || 0);
@@ -1170,11 +1308,34 @@
   function renderAll() {
     renderTheme();
     renderBankTabs();
+    renderOpeningStrip();
     renderKpis();
     renderTrendChart();
     renderDonutChart();
     renderCategoryChips();
     renderLedger();
+  }
+
+  function updateOpeningModalPreview() {
+    const tot = (Number($("obSBI").value) || 0) + (Number($("obHDFC").value) || 0) + (Number($("obJSB").value) || 0);
+    $("obTotalPreview").textContent = fmtMoney(tot);
+  }
+
+  function loadOpeningFieldsForMonth(month) {
+    $("obMonth").value = month;
+    $("obSBI").value = getOpeningFor(month, "SBI") || "";
+    $("obHDFC").value = getOpeningFor(month, "HDFC") || "";
+    $("obJSB").value = getOpeningFor(month, "Janata Sahakari") || "";
+    const pm = prevMonthKey(month);
+    const prevTot = getClosingFor(pm, "All");
+    $("obPrevHint").textContent = `Prev month (${fmtMonthLabel(pm)}) closing total: ${fmtMoney(prevTot, { decimals: false })}`;
+    updateOpeningModalPreview();
+  }
+
+  function openOpeningModal() {
+    const m = state.filters.month || todayIso().slice(0, 7);
+    loadOpeningFieldsForMonth(m);
+    openModal("openingModal");
   }
 
   /* Actions */
@@ -1365,6 +1526,34 @@
       renderTheme();
     });
 
+    $("openOpeningModalBtn").addEventListener("click", openOpeningModal);
+    $("obMonth").addEventListener("change", (e) => loadOpeningFieldsForMonth(e.target.value));
+    ["obSBI", "obHDFC", "obJSB"].forEach((id) => $(id).addEventListener("input", updateOpeningModalPreview));
+    $("obCarryBtn").addEventListener("click", () => {
+      const m = $("obMonth").value || todayIso().slice(0, 7);
+      const pm = prevMonthKey(m);
+      $("obSBI").value = getClosingFor(pm, "SBI");
+      $("obHDFC").value = getClosingFor(pm, "HDFC");
+      $("obJSB").value = getClosingFor(pm, "Janata Sahakari");
+      updateOpeningModalPreview();
+      showToast(`Filled closing balances from ${fmtMonthLabel(pm)}`);
+    });
+    $("openingForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const m = $("obMonth").value || todayIso().slice(0, 7);
+      state.openingBalances[m] = {
+        SBI: Math.round((Number($("obSBI").value) || 0) * 100) / 100,
+        HDFC: Math.round((Number($("obHDFC").value) || 0) * 100) / 100,
+        "Janata Sahakari": Math.round((Number($("obJSB").value) || 0) * 100) / 100,
+      };
+      state.filters.month = m;
+      $("monthFilter").value = m;
+      persistState();
+      renderAll();
+      closeModal("openingModal");
+      showToast(`Saved opening balances for ${fmtMonthLabel(m)}`);
+    });
+
     $("settingsBtn").addEventListener("click", () => {
       $("setCurrency").value = state.settings.currency;
       $("setDailyBudget").value = state.settings.dailyBudget;
@@ -1542,7 +1731,7 @@
     });
 
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") ["expenseModal", "driveModal", "settingsModal"].forEach(closeModal);
+      if (e.key === "Escape") ["expenseModal", "driveModal", "openingModal", "settingsModal"].forEach(closeModal);
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         quickInput.focus();

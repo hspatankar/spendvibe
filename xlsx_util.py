@@ -1,10 +1,11 @@
 """Minimal, zero-dependency .xlsx generator and parser using Python stdlib.
 
-Produces Excel / Google Sheets compatible OOXML workbooks with four sheets:
-  1. Summary         - Bank-wise Income / Expense / Net rollup with live formulas
-  2. SBI             - All Income & Expenses for SBI
-  3. HDFC            - All Income & Expenses for HDFC
-  4. Janata Sahakari - All Income & Expenses for Janata Sahakari
+Produces Excel / Google Sheets compatible OOXML workbooks with five sheets:
+  1. Summary          - Monthly closing & all-time bank rollups with live formulas
+  2. Opening Balances - Monthly opening balances per bank (SBI, HDFC, Janata Sahakari)
+  3. SBI              - All Income & Expenses for SBI
+  4. HDFC             - All Income & Expenses for HDFC
+  5. Janata Sahakari  - All Income & Expenses for Janata Sahakari
 """
 
 from __future__ import annotations
@@ -48,8 +49,7 @@ _CELL_REF_RE = re.compile(r"^([A-Z]+)(\d+)$")
 
 
 def _clean_text(value: Any) -> str:
-    text = "" if value is None else str(value)
-    return _INVALID_XML_RE.sub("", text)
+    return _INVALID_XML_RE.sub("", "" if value is None else str(value))
 
 
 def _col_letter(index_1based: int) -> str:
@@ -79,8 +79,6 @@ def _normalize_account(raw: Any) -> str:
         return "HDFC"
     if "janata" in val or "sahakari" in val:
         return "Janata Sahakari"
-    if "sbi" in val:
-        return "SBI"
     return "SBI"
 
 
@@ -113,6 +111,14 @@ def _excel_serial_to_iso(value: str) -> str:
         return (EXCEL_EPOCH + dt.timedelta(days=int(serial))).isoformat()
     except ValueError:
         return value
+
+
+def _parse_float(raw: Any) -> float:
+    cleaned = re.sub(r"[^0-9.\-]", "", str(raw or ""))
+    try:
+        return float(cleaned)
+    except ValueError:
+        return 0.0
 
 
 class _SharedStrings:
@@ -167,26 +173,6 @@ def _formula_cell(ref: str, formula: str, style: int, cached: Optional[float] = 
 
 def _styles_xml(currency_symbol: str) -> str:
     sym = escape(currency_symbol or "₹")
-    # Styles index map:
-    # 0: Default
-    # 1: Header (dark slate bg, white bold)
-    # 2: Text left (even)
-    # 3: Text left (odd striped)
-    # 4: Date center (even)
-    # 5: Date center (odd striped)
-    # 6: Currency right (even)
-    # 7: Currency right (odd striped)
-    # 8: Total label (emerald tint, bold)
-    # 9: Total currency (emerald tint, bold)
-    # 10: Integer right (even)
-    # 11: Integer right (odd striped)
-    # 12: Income currency green (even)
-    # 13: Income currency green (odd striped)
-    # 14: Total integer (bold)
-    # 15: Expense currency rose/dark (even)
-    # 16: Section Title bold
-    # 17: Expense currency rose/dark (odd striped)
-    # 18: Net label/banner
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
@@ -228,60 +214,24 @@ def _styles_xml(currency_symbol: str) -> str:
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
         '<cellXfs count="19">'
         '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
-        # 1: header
-        '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="left" vertical="center" wrapText="1"/></xf>'
-        # 2: text even
-        '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="left" vertical="center"/></xf>'
-        # 3: text odd
-        '<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="left" vertical="center"/></xf>'
-        # 4: date even
-        '<xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="center" vertical="center"/></xf>'
-        # 5: date odd
-        '<xf numFmtId="165" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="center" vertical="center"/></xf>'
-        # 6: currency even
-        '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="right" vertical="center"/></xf>'
-        # 7: currency odd
-        '<xf numFmtId="164" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="right" vertical="center"/></xf>'
-        # 8: total label
-        '<xf numFmtId="0" fontId="2" fillId="4" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="left" vertical="center"/></xf>'
-        # 9: total currency
-        '<xf numFmtId="164" fontId="2" fillId="4" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="right" vertical="center"/></xf>'
-        # 10: integer even
-        '<xf numFmtId="1" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="right" vertical="center"/></xf>'
-        # 11: integer odd
-        '<xf numFmtId="1" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="right" vertical="center"/></xf>'
-        # 12: income currency even
-        '<xf numFmtId="164" fontId="3" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="right" vertical="center"/></xf>'
-        # 13: income currency odd
-        '<xf numFmtId="164" fontId="3" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="right" vertical="center"/></xf>'
-        # 14: total integer
-        '<xf numFmtId="1" fontId="2" fillId="4" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="right" vertical="center"/></xf>'
-        # 15: expense currency even
-        '<xf numFmtId="164" fontId="4" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="right" vertical="center"/></xf>'
-        # 16: section title
-        '<xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1">'
-        '<alignment horizontal="left" vertical="center"/></xf>'
-        # 17: expense currency odd
-        '<xf numFmtId="164" fontId="4" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="right" vertical="center"/></xf>'
-        # 18: net indigo banner
-        '<xf numFmtId="164" fontId="2" fillId="5" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">'
-        '<alignment horizontal="right" vertical="center"/></xf>'
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>'
+        '<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>'
+        '<xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+        '<xf numFmtId="165" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+        '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
+        '<xf numFmtId="164" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
+        '<xf numFmtId="0" fontId="2" fillId="4" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>'
+        '<xf numFmtId="164" fontId="2" fillId="4" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
+        '<xf numFmtId="1" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
+        '<xf numFmtId="1" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
+        '<xf numFmtId="164" fontId="3" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
+        '<xf numFmtId="164" fontId="3" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
+        '<xf numFmtId="1" fontId="2" fillId="4" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
+        '<xf numFmtId="164" fontId="4" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
+        '<xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>'
+        '<xf numFmtId="164" fontId="4" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
+        '<xf numFmtId="164" fontId="2" fillId="5" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
         '</cellXfs>'
         '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
         '</styleSheet>'
@@ -294,6 +244,72 @@ def _cols_xml(widths: List[float]) -> str:
         for i, w in enumerate(widths, start=1)
     ]
     return f"<cols>{''.join(cols)}</cols>"
+
+
+def _normalize_opening_balances(raw: Any) -> Dict[str, Dict[str, float]]:
+    result: Dict[str, Dict[str, float]] = {}
+    if not isinstance(raw, dict):
+        return result
+    for month_key, bank_map in raw.items():
+        mk = str(month_key).strip()[:7]
+        if not re.fullmatch(r"\d{4}-\d{2}", mk):
+            continue
+        if not isinstance(bank_map, dict):
+            continue
+        normalized_banks: Dict[str, float] = {}
+        for acc in BANK_ACCOUNTS:
+            normalized_banks[acc] = round(_parse_float(bank_map.get(acc, 0.0)), 2)
+        result[mk] = normalized_banks
+    return result
+
+
+def _build_opening_balances_sheet(
+    opening_balances: Dict[str, Dict[str, float]],
+    months: List[str],
+    sst: _SharedStrings,
+) -> Tuple[str, int]:
+    headers = ["Month", "SBI", "HDFC", "Janata Sahakari", "Total Opening"]
+    widths = [14, 17, 17, 19, 18]
+
+    xml_rows: List[str] = [
+        '<row r="1" ht="24" customHeight="1">'
+        + "".join(_str_cell(f"{_col_letter(i)}1", h, 1, sst) for i, h in enumerate(headers, start=1))
+        + "</row>"
+    ]
+
+    for idx, month in enumerate(months, start=2):
+        odd = idx % 2 == 1
+        s_txt = 3 if odd else 2
+        s_cur = 7 if odd else 6
+        bmap = opening_balances.get(month, {})
+        sbi = float(bmap.get("SBI", 0.0))
+        hdfc = float(bmap.get("HDFC", 0.0))
+        jsb = float(bmap.get("Janata Sahakari", 0.0))
+        tot = sbi + hdfc + jsb
+        xml_rows.append(
+            f'<row r="{idx}" ht="20" customHeight="1">'
+            f'{_str_cell(f"A{idx}", month, s_txt, sst)}'
+            f'{_num_cell(f"B{idx}", sbi, s_cur)}'
+            f'{_num_cell(f"C{idx}", hdfc, s_cur)}'
+            f'{_num_cell(f"D{idx}", jsb, s_cur)}'
+            f'{_formula_cell(f"E{idx}", f"SUM(B{idx}:D{idx})", 9 if tot else s_cur, tot)}'
+            "</row>"
+        )
+
+    last_row = max(1, len(months) + 1)
+    sheet_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<sheetViews><sheetView workbookViewId="0">'
+        '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
+        '</sheetView></sheetViews>'
+        '<sheetFormatPr defaultRowHeight="19"/>'
+        f"{_cols_xml(widths)}"
+        f'<sheetData>{"".join(xml_rows)}</sheetData>'
+        f'<autoFilter ref="A1:E{last_row}"/>'
+        '</worksheet>'
+    )
+    return sheet_xml, last_row
 
 
 def _build_bank_sheet(
@@ -387,7 +403,6 @@ def _build_bank_sheet(
         ]
         xml_rows.append(f'<row r="{total_row}" ht="23" customHeight="1">{"".join(t_cells)}</row>')
 
-    filter_ref = f"A1:J{last_data_row}"
     sheet_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
@@ -397,44 +412,121 @@ def _build_bank_sheet(
         '<sheetFormatPr defaultRowHeight="19"/>'
         f"{_cols_xml(widths)}"
         f'<sheetData>{"".join(xml_rows)}</sheetData>'
-        f'<autoFilter ref="{filter_ref}"/>'
+        f'<autoFilter ref="A1:J{last_data_row}"/>'
         '</worksheet>'
     )
-    stats = {
+    return sheet_xml, {
         "last_row": last_data_row,
         "count": len(sorted_rows),
         "income": total_income,
         "expense": total_expense,
     }
-    return sheet_xml, stats
 
 
 def _build_summary_sheet(
     all_entries: List[Dict[str, Any]],
+    opening_balances: Dict[str, Dict[str, float]],
+    months: List[str],
+    ob_last_row: int,
     bank_stats: Dict[str, Dict[str, Any]],
     sst: _SharedStrings,
 ) -> str:
-    widths = [24, 15, 18, 18, 18]
+    widths = [24, 17, 17, 17, 18]
     xml_rows: List[str] = []
+    latest_month = months[-1] if months else dt.date.today().strftime("%Y-%m")
+    ob_ref = _sheet_ref("Opening Balances")
 
+    # Section 1: Latest Month Closing Balance per bank
     xml_rows.append(
         '<row r="1" ht="26" customHeight="1">'
-        + _str_cell("A1", "SpendVibe — Bank Account Summary", 16, sst)
+        + _str_cell("A1", f"Monthly Balance Summary ({latest_month})", 16, sst)
+        + "</row>"
+    )
+    m_headers = ["Bank Account", "Opening Balance", "Month Income", "Month Expense", "Closing Balance"]
+    xml_rows.append(
+        '<row r="3" ht="24" customHeight="1">'
+        + "".join(_str_cell(f"{_col_letter(i)}3", h, 1, sst) for i, h in enumerate(m_headers, start=1))
         + "</row>"
     )
 
-    headers = ["Bank Account", "Transactions", "Total Income", "Total Expense", "Net Balance"]
+    m_open_tot = 0.0
+    m_inc_tot = 0.0
+    m_exp_tot = 0.0
+    for i, acc in enumerate(BANK_ACCOUNTS):
+        r = 4 + i
+        odd = r % 2 == 1
+        s_txt = 3 if odd else 2
+        s_cur = 7 if odd else 6
+        s_inc = 13 if odd else 12
+        s_exp = 17 if odd else 15
+
+        open_val = float(opening_balances.get(latest_month, {}).get(acc, 0.0))
+        m_inc = sum(
+            float(e.get("amount") or 0.0)
+            for e in all_entries
+            if _normalize_account(e.get("account")) == acc
+            and str(e.get("date") or "").startswith(latest_month)
+            and _normalize_type(e.get("type"), str(e.get("category") or "")) == "income"
+        )
+        m_exp = sum(
+            float(e.get("amount") or 0.0)
+            for e in all_entries
+            if _normalize_account(e.get("account")) == acc
+            and str(e.get("date") or "").startswith(latest_month)
+            and _normalize_type(e.get("type"), str(e.get("category") or "")) == "expense"
+        )
+        m_open_tot += open_val
+        m_inc_tot += m_inc
+        m_exp_tot += m_exp
+        ob_col = _col_letter(2 + i)  # B=SBI, C=HDFC, D=Janata Sahakari
+        c_open = _formula_cell(
+            f"B{r}",
+            f'SUMIF({ob_ref}!$A$2:$A${ob_last_row},"{latest_month}",{ob_ref}!${ob_col}$2:${ob_col}${ob_last_row})',
+            s_cur,
+            open_val,
+        )
+        xml_rows.append(
+            f'<row r="{r}" ht="21" customHeight="1">'
+            f'{_str_cell(f"A{r}", acc, s_txt, sst)}'
+            f"{c_open}"
+            f'{_num_cell(f"C{r}", m_inc, s_inc)}'
+            f'{_num_cell(f"D{r}", m_exp, s_exp)}'
+            f'{_formula_cell(f"E{r}", f"B{r}+C{r}-D{r}", s_cur, open_val + m_inc - m_exp)}'
+            "</row>"
+        )
+
+    m_tot_row = 4 + len(BANK_ACCOUNTS)
     xml_rows.append(
-        '<row r="3" ht="24" customHeight="1">'
-        + "".join(_str_cell(f"{_col_letter(i)}3", h, 1, sst) for i, h in enumerate(headers, start=1))
+        f'<row r="{m_tot_row}" ht="24" customHeight="1">'
+        f'{_str_cell(f"A{m_tot_row}", "TOTAL (" + latest_month + ")", 8, sst)}'
+        f'{_formula_cell(f"B{m_tot_row}", f"SUM(B4:B{m_tot_row - 1})", 9, m_open_tot)}'
+        f'{_formula_cell(f"C{m_tot_row}", f"SUM(C4:C{m_tot_row - 1})", 9, m_inc_tot)}'
+        f'{_formula_cell(f"D{m_tot_row}", f"SUM(D4:D{m_tot_row - 1})", 9, m_exp_tot)}'
+        f'{_formula_cell(f"E{m_tot_row}", f"B{m_tot_row}+C{m_tot_row}-D{m_tot_row}", 18, m_open_tot + m_inc_tot - m_exp_tot)}'
+        "</row>"
+    )
+
+    # Section 2: All-Time Bank Sheet Totals
+    all_title_row = m_tot_row + 2
+    xml_rows.append(
+        f'<row r="{all_title_row}" ht="24" customHeight="1">'
+        + _str_cell(f"A{all_title_row}", "All-Time Bank Totals", 16, sst)
+        + "</row>"
+    )
+    all_hdr_row = all_title_row + 1
+    a_headers = ["Bank Account", "Transactions", "Total Income", "Total Expense", "Net Cashflow"]
+    xml_rows.append(
+        f'<row r="{all_hdr_row}" ht="23" customHeight="1">'
+        + "".join(_str_cell(f"{_col_letter(i)}{all_hdr_row}", h, 1, sst) for i, h in enumerate(a_headers, start=1))
         + "</row>"
     )
 
     grand_count = 0
     grand_inc = 0.0
     grand_exp = 0.0
-    for idx, acc in enumerate(BANK_ACCOUNTS, start=4):
-        odd = idx % 2 == 1
+    for i, acc in enumerate(BANK_ACCOUNTS):
+        r = all_hdr_row + 1 + i
+        odd = r % 2 == 1
         s_txt = 3 if odd else 2
         s_int = 11 if odd else 10
         s_inc = 13 if odd else 12
@@ -448,33 +540,33 @@ def _build_summary_sheet(
         ref = _sheet_ref(acc)
         if st["count"] > 0:
             lr = st["last_row"]
-            c_cnt = _formula_cell(f"B{idx}", f"COUNTA({ref}!C2:C{lr})", s_int, st["count"])
-            c_inc = _formula_cell(f"C{idx}", f"SUM({ref}!F2:F{lr})", s_inc, st["income"])
-            c_exp = _formula_cell(f"D{idx}", f"SUM({ref}!G2:G{lr})", s_exp, st["expense"])
+            c_cnt = _formula_cell(f"B{r}", f"COUNTA({ref}!C2:C{lr})", s_int, st["count"])
+            c_inc = _formula_cell(f"C{r}", f"SUM({ref}!F2:F{lr})", s_inc, st["income"])
+            c_exp = _formula_cell(f"D{r}", f"SUM({ref}!G2:G{lr})", s_exp, st["expense"])
         else:
-            c_cnt = _int_cell(f"B{idx}", 0, s_int)
-            c_inc = _num_cell(f"C{idx}", 0.0, s_inc)
-            c_exp = _num_cell(f"D{idx}", 0.0, s_exp)
-        c_net = _formula_cell(f"E{idx}", f"C{idx}-D{idx}", s_net, net)
+            c_cnt = _int_cell(f"B{r}", 0, s_int)
+            c_inc = _num_cell(f"C{r}", 0.0, s_inc)
+            c_exp = _num_cell(f"D{r}", 0.0, s_exp)
         xml_rows.append(
-            f'<row r="{idx}" ht="21" customHeight="1">'
-            f'{_str_cell(f"A{idx}", acc, s_txt, sst)}{c_cnt}{c_inc}{c_exp}{c_net}'
+            f'<row r="{r}" ht="21" customHeight="1">'
+            f'{_str_cell(f"A{r}", acc, s_txt, sst)}{c_cnt}{c_inc}{c_exp}'
+            f'{_formula_cell(f"E{r}", f"C{r}-D{r}", s_net, net)}'
             "</row>"
         )
 
-    tot_row = 4 + len(BANK_ACCOUNTS)
+    a_tot_row = all_hdr_row + 1 + len(BANK_ACCOUNTS)
     xml_rows.append(
-        f'<row r="{tot_row}" ht="24" customHeight="1">'
-        f'{_str_cell(f"A{tot_row}", "ALL BANKS TOTAL", 8, sst)}'
-        f'{_formula_cell(f"B{tot_row}", f"SUM(B4:B{tot_row - 1})", 14, grand_count)}'
-        f'{_formula_cell(f"C{tot_row}", f"SUM(C4:C{tot_row - 1})", 9, grand_inc)}'
-        f'{_formula_cell(f"D{tot_row}", f"SUM(D4:D{tot_row - 1})", 9, grand_exp)}'
-        f'{_formula_cell(f"E{tot_row}", f"C{tot_row}-D{tot_row}", 18, grand_inc - grand_exp)}'
+        f'<row r="{a_tot_row}" ht="24" customHeight="1">'
+        f'{_str_cell(f"A{a_tot_row}", "ALL BANKS TOTAL", 8, sst)}'
+        f'{_formula_cell(f"B{a_tot_row}", f"SUM(B{all_hdr_row + 1}:B{a_tot_row - 1})", 14, grand_count)}'
+        f'{_formula_cell(f"C{a_tot_row}", f"SUM(C{all_hdr_row + 1}:C{a_tot_row - 1})", 9, grand_inc)}'
+        f'{_formula_cell(f"D{a_tot_row}", f"SUM(D{all_hdr_row + 1}:D{a_tot_row - 1})", 9, grand_exp)}'
+        f'{_formula_cell(f"E{a_tot_row}", f"C{a_tot_row}-D{a_tot_row}", 18, grand_inc - grand_exp)}'
         "</row>"
     )
 
-    # Category Breakdown table (Expenses & Income combined)
-    cat_title_row = tot_row + 2
+    # Section 3: Category Breakdown
+    cat_title_row = a_tot_row + 2
     xml_rows.append(
         f'<row r="{cat_title_row}" ht="24" customHeight="1">'
         + _str_cell(f"A{cat_title_row}", "Category Breakdown (All Banks)", 16, sst)
@@ -497,15 +589,12 @@ def _build_summary_sheet(
 
     r_cur = cat_hdr_row + 1
     ordered_keys = sorted(cat_totals.keys(), key=lambda k: (0 if k[1] == "income" else 1, -cat_totals[k][1]))
-    if not ordered_keys:
-        ordered_keys = [(c, "income") for c in INCOME_CATEGORIES[:3]] + [(c, "expense") for c in EXPENSE_CATEGORIES[:3]]
-
     for cat_name, tx_type in ordered_keys:
         odd = r_cur % 2 == 1
         s_txt = 3 if odd else 2
         s_int = 11 if odd else 10
         s_amt = (13 if odd else 12) if tx_type == "income" else (17 if odd else 15)
-        cnt, amt = cat_totals.get((cat_name, tx_type), (0, 0.0))
+        cnt, amt = cat_totals[(cat_name, tx_type)]
         xml_rows.append(
             f'<row r="{r_cur}" ht="20" customHeight="1">'
             f'{_str_cell(f"A{r_cur}", cat_name, s_txt, sst)}'
@@ -531,14 +620,25 @@ def generate_xlsx(
     expenses: List[Dict[str, Any]],
     currency: str = "INR",
     currency_symbol: str = "₹",
+    opening_balances: Optional[Dict[str, Dict[str, float]]] = None,
 ) -> bytes:
-    """Build a styled 4-sheet workbook (Summary, SBI, HDFC, Janata Sahakari)."""
+    """Build a styled 5-sheet workbook (Summary, Opening Balances, SBI, HDFC, Janata Sahakari)."""
     sst = _SharedStrings()
+    ob = _normalize_opening_balances(opening_balances or {})
 
     grouped: Dict[str, List[Dict[str, Any]]] = {acc: [] for acc in BANK_ACCOUNTS}
+    month_set = set(ob.keys())
     for entry in expenses:
         acc = _normalize_account(entry.get("account"))
         grouped[acc].append(entry)
+        d = str(entry.get("date") or "")
+        if re.match(r"^\d{4}-\d{2}", d):
+            month_set.add(d[:7])
+    if not month_set:
+        month_set.add(dt.date.today().strftime("%Y-%m"))
+    months = sorted(month_set)
+
+    ob_xml, ob_last_row = _build_opening_balances_sheet(ob, months, sst)
 
     bank_sheets: Dict[str, str] = {}
     bank_stats: Dict[str, Dict[str, Any]] = {}
@@ -547,7 +647,7 @@ def generate_xlsx(
         bank_sheets[acc] = xml
         bank_stats[acc] = stats
 
-    summary_xml = _build_summary_sheet(expenses, bank_stats, sst)
+    summary_xml = _build_summary_sheet(expenses, ob, months, ob_last_row, bank_stats, sst)
     now_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     content_types = (
@@ -560,6 +660,7 @@ def generate_xlsx(
         '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
         '<Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
         '<Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet5.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
         '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
         '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
         '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
@@ -582,9 +683,10 @@ def generate_xlsx(
         'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
         '<sheets>'
         '<sheet name="Summary" sheetId="1" r:id="rId1"/>'
-        '<sheet name="SBI" sheetId="2" r:id="rId2"/>'
-        '<sheet name="HDFC" sheetId="3" r:id="rId3"/>'
-        '<sheet name="Janata Sahakari" sheetId="4" r:id="rId4"/>'
+        '<sheet name="Opening Balances" sheetId="2" r:id="rId2"/>'
+        '<sheet name="SBI" sheetId="3" r:id="rId3"/>'
+        '<sheet name="HDFC" sheetId="4" r:id="rId4"/>'
+        '<sheet name="Janata Sahakari" sheetId="5" r:id="rId5"/>'
         '</sheets>'
         '<calcPr calcId="191029" fullCalcOnLoad="1"/>'
         '</workbook>'
@@ -597,8 +699,9 @@ def generate_xlsx(
         '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>'
         '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>'
         '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/>'
-        '<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
-        '<Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>'
+        '<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet5.xml"/>'
+        '<Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        '<Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>'
         '</Relationships>'
     )
 
@@ -608,7 +711,7 @@ def generate_xlsx(
         'xmlns:dc="http://purl.org/dc/elements/1.1/" '
         'xmlns:dcterms="http://purl.org/dc/terms/" '
         'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
-        '<dc:title>SpendVibe — Income &amp; Expenses (SBI, HDFC, Janata Sahakari)</dc:title>'
+        '<dc:title>SpendVibe — Income, Expenses &amp; Opening Balances</dc:title>'
         '<dc:creator>SpendVibe</dc:creator>'
         f'<dcterms:created xsi:type="dcterms:W3CDTF">{now_iso}</dcterms:created>'
         f'<dcterms:modified xsi:type="dcterms:W3CDTF">{now_iso}</dcterms:modified>'
@@ -633,9 +736,10 @@ def generate_xlsx(
         zf.writestr("xl/styles.xml", _styles_xml(currency_symbol))
         zf.writestr("xl/sharedStrings.xml", sst.to_xml())
         zf.writestr("xl/worksheets/sheet1.xml", summary_xml)
-        zf.writestr("xl/worksheets/sheet2.xml", bank_sheets["SBI"])
-        zf.writestr("xl/worksheets/sheet3.xml", bank_sheets["HDFC"])
-        zf.writestr("xl/worksheets/sheet4.xml", bank_sheets["Janata Sahakari"])
+        zf.writestr("xl/worksheets/sheet2.xml", ob_xml)
+        zf.writestr("xl/worksheets/sheet3.xml", bank_sheets["SBI"])
+        zf.writestr("xl/worksheets/sheet4.xml", bank_sheets["HDFC"])
+        zf.writestr("xl/worksheets/sheet5.xml", bank_sheets["Janata Sahakari"])
     return buf.getvalue()
 
 
@@ -656,7 +760,6 @@ def _load_shared_strings(zf: zipfile.ZipFile) -> List[str]:
 
 
 def _list_sheets(zf: zipfile.ZipFile) -> List[Tuple[str, str]]:
-    """Return list of (sheet_name, target_zip_path) pairs."""
     names = set(zf.namelist())
     result: List[Tuple[str, str]] = []
     if "xl/workbook.xml" in names and "xl/_rels/workbook.xml.rels" in names:
@@ -714,23 +817,37 @@ def _parse_sheet_rows(zf: zipfile.ZipFile, sheet_path: str, sst: List[str]) -> L
     return rows
 
 
-def _parse_float(raw: str) -> float:
-    cleaned = re.sub(r"[^0-9.\-]", "", str(raw or ""))
-    try:
-        return float(cleaned)
-    except ValueError:
-        return 0.0
-
-
-def parse_xlsx(data: bytes) -> List[Dict[str, Any]]:
-    """Parse multi-bank SpendVibe workbooks (SBI, HDFC, Janata Sahakari) or legacy Expenses sheets."""
+def parse_xlsx_full(data: bytes) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, float]]]:
+    """Parse both transactions (SBI, HDFC, Janata Sahakari) and Opening Balances sheet."""
+    opening_balances: Dict[str, Dict[str, float]] = {}
     with zipfile.ZipFile(io.BytesIO(data), mode="r") as zf:
         sst = _load_shared_strings(zf)
         sheets = _list_sheets(zf)
 
+        # Parse Opening Balances sheet if present
+        for name, path in sheets:
+            if name.strip().lower() == "opening balances":
+                rows = _parse_sheet_rows(zf, path, sst)
+                if rows:
+                    hmap = {v.strip().lower(): k for k, v in rows[0].items()}
+                    c_month = hmap.get("month", 1)
+                    c_sbi = hmap.get("sbi", 2)
+                    c_hdfc = hmap.get("hdfc", 3)
+                    c_jsb = hmap.get("janata sahakari", 4)
+                    for row in rows[1:]:
+                        m = row.get(c_month, "").strip()[:7]
+                        if re.fullmatch(r"\d{4}-\d{2}", m):
+                            opening_balances[m] = {
+                                "SBI": round(_parse_float(row.get(c_sbi, 0)), 2),
+                                "HDFC": round(_parse_float(row.get(c_hdfc, 0)), 2),
+                                "Janata Sahakari": round(_parse_float(row.get(c_jsb, 0)), 2),
+                            }
+
         bank_sheets = [(name, path) for name, path in sheets if name.lower() in ("sbi", "hdfc", "janata sahakari")]
         target_sheets = bank_sheets if bank_sheets else [
-            (name, path) for name, path in sheets if "summary" not in name.lower()
+            (name, path)
+            for name, path in sheets
+            if "summary" not in name.lower() and name.strip().lower() != "opening balances"
         ]
         if not target_sheets and sheets:
             target_sheets = [sheets[0]]
@@ -810,4 +927,10 @@ def parse_xlsx(data: bytes) -> List[Dict[str, Any]]:
                     "createdAt": f"{date_iso}T12:00:00.000Z",
                 })
 
-        return parsed
+        return parsed, opening_balances
+
+
+def parse_xlsx(data: bytes) -> List[Dict[str, Any]]:
+    """Backwards-compatible helper returning only transaction rows."""
+    expenses, _ = parse_xlsx_full(data)
+    return expenses

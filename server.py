@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict
 
-from xlsx_util import generate_xlsx, parse_xlsx
+from xlsx_util import generate_xlsx, parse_xlsx_full
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -36,6 +36,7 @@ def load_state() -> Dict[str, Any]:
             pass
     return {
         "expenses": [],
+        "openingBalances": {},
         "settings": {
             "currency": "INR",
             "dailyBudget": 1500,
@@ -94,7 +95,12 @@ class SpendVibeHandler(BaseHTTPRequestHandler):
             settings = state.get("settings") or {}
             currency = str(settings.get("currency") or "INR")
             symbol = CURRENCY_SYMBOLS.get(currency, currency)
-            data = generate_xlsx(state.get("expenses") or [], currency=currency, currency_symbol=symbol)
+            data = generate_xlsx(
+                state.get("expenses") or [],
+                currency=currency,
+                currency_symbol=symbol,
+                opening_balances=state.get("openingBalances") or {},
+            )
             file_name = str(settings.get("driveFileName") or "Daily_Expenses.xlsx")
             if not file_name.lower().endswith(".xlsx"):
                 file_name += ".xlsx"
@@ -139,7 +145,12 @@ class SpendVibeHandler(BaseHTTPRequestHandler):
                 file_name = str(payload.get("fileName") or "Daily_Expenses.xlsx")
                 if not file_name.lower().endswith(".xlsx"):
                     file_name += ".xlsx"
-                data = generate_xlsx(expenses, currency=currency, currency_symbol=symbol)
+                data = generate_xlsx(
+                    expenses,
+                    currency=currency,
+                    currency_symbol=symbol,
+                    opening_balances=payload.get("openingBalances") or {},
+                )
                 self.send_response(200)
                 self.send_header(
                     "Content-Type",
@@ -163,8 +174,16 @@ class SpendVibeHandler(BaseHTTPRequestHandler):
                     data = base64.b64decode(payload.get("dataBase64", ""))
                 else:
                     data = raw
-                expenses = parse_xlsx(data)
-                self._send_json(200, {"ok": True, "expenses": expenses, "count": len(expenses)})
+                expenses, opening_balances = parse_xlsx_full(data)
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "expenses": expenses,
+                        "openingBalances": opening_balances,
+                        "count": len(expenses),
+                    },
+                )
             except Exception as exc:
                 self._send_json(400, {"error": f"Failed to parse .xlsx file: {exc}"})
             return

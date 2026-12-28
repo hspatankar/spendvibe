@@ -797,6 +797,53 @@ textarea.input { resize: vertical; font-family: var(--font); }
 .income-text { color: var(--emerald) !important; }
 .expense-text { color: var(--rose) !important; }
 
+/* Opening Balance Strip & Modal */
+.opening-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  flex-wrap: wrap;
+}
+.opening-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+}
+.opening-label {
+  font-weight: 700;
+  color: var(--indigo);
+  background: var(--indigo-soft);
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+}
+.opening-breakdown {
+  font-size: 0.78rem;
+  color: var(--text-dim);
+}
+.ob-hint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ob-total-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
 .bank-pill {
   display: inline-flex;
   align-items: center;
