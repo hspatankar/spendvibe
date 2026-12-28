@@ -59,6 +59,7 @@
     driveFileName: "Daily_Expenses.xlsx",
     driveFolderName: "SpendVibe Expenses",
     autoSync: true,
+    clearAfterSync: true,
   });
 
   const state = {
@@ -278,15 +279,37 @@
     }
   }
 
-  function persistState({ triggerSync = true } = {}) {
-    const payload = { expenses: state.expenses, openingBalances: state.openingBalances, deletedIds: state.deletedIds.slice(-300), settings: state.settings };
-    localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(payload));
-    if (state.serverOnline) {
-      fetch("/api/state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      }).catch(() => {});
+  function clearBrowserFinancialData() {
+    // Keep only non-sensitive UI/Drive settings in browser storage;
+    // wipe all expenses, opening balances, and deletion tombstones once Drive is in sync.
+    try {
+      const settingsOnly = { expenses: [], openingBalances: {}, deletedIds: [], settings: state.settings };
+      localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(settingsOnly));
+    } catch {
+      // ignore
+    }
+    state.browserCacheCleared = true;
+  }
+
+  function persistState({ triggerSync = true, skipLocalData = false } = {}) {
+    if (skipLocalData && state.settings.clearAfterSync && drive.isConnected()) {
+      clearBrowserFinancialData();
+    } else {
+      state.browserCacheCleared = false;
+      const payload = {
+        expenses: state.expenses,
+        openingBalances: state.openingBalances,
+        deletedIds: state.deletedIds.slice(-300),
+        settings: state.settings,
+      };
+      localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(payload));
+      if (state.serverOnline) {
+        fetch("/api/state", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }).catch(() => {});
+      }
     }
     if (triggerSync && state.settings.autoSync && drive.isConnected()) {
       scheduleDriveSync();
@@ -763,7 +786,8 @@
       titleEl.textContent = drive.accountEmail ? `Synced with ${drive.accountEmail}` : "Connected to Google Drive";
       const when = drive.lastSyncedAt ? new Date(drive.lastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "just now";
       const minsLeft = Math.max(0, Math.round((drive.tokenExpiry - Date.now()) / 60000));
-      metaEl.textContent = `${state.settings.driveFolderName} / ${state.settings.driveFileName} • Synced ${when} • Session ~${minsLeft}m left`;
+      const clearedNote = state.browserCacheCleared ? " • Browser storage cleared" : "";
+      metaEl.textContent = `${state.settings.driveFolderName} / ${state.settings.driveFileName} • Synced ${when} • Session ~${minsLeft}m left${clearedNote}`;
     } else if (mode === "syncing") {
       titleEl.textContent = "Syncing 5-sheet workbook to Google Drive…";
       metaEl.textContent = `Uploading ${state.settings.driveFileName}`;
@@ -820,7 +844,7 @@
           respectDeletes: true,
           preferRemote: pullOnly,
         });
-        persistState({ triggerSync: false });
+        persistState({ triggerSync: false, skipLocalData: pullOnly });
         renderAll();
       } catch (pullErr) {
         if (
@@ -838,13 +862,14 @@
         const blob = await buildXlsxBlob();
         await drive.uploadXlsx(blob, state.settings.driveFileName, state.settings.driveFolderName);
         state.deletedIds = [];
-        persistState({ triggerSync: false });
+        persistState({ triggerSync: false, skipLocalData: true });
       }
       state.lastAutoPullAt = Date.now();
       setDriveUiState("synced", "Drive: Synced");
       if (!silent) {
+        const cacheMsg = state.settings.clearAfterSync ? " • browser memory cleared" : "";
         const note = mergedChanges > 0 ? ` (${mergedChanges} updated from sheet)` : " (up to date)";
-        showToast(`${pullOnly ? "Pulled from Drive" : "Synced " + state.settings.driveFileName}${note}`);
+        showToast(`${pullOnly ? "Pulled from Drive" : "Synced " + state.settings.driveFileName}${note}${cacheMsg}`);
       } else if (mergedChanges > 0) {
         showToast(`Pulled ${mergedChanges} update${mergedChanges === 1 ? "" : "s"} from Google Drive`);
       }
@@ -1752,6 +1777,7 @@
       $("driveFileName").value = state.settings.driveFileName;
       $("driveFolderName").value = state.settings.driveFolderName;
       $("driveAutoSync").checked = Boolean(state.settings.autoSync);
+      $("driveClearAfterSync").checked = Boolean(state.settings.clearAfterSync);
       hydrateDriveStatus();
       openModal("driveModal");
     });
@@ -1848,6 +1874,16 @@
     $("driveAutoSync").addEventListener("change", () => {
       state.settings.autoSync = $("driveAutoSync").checked;
       persistState({ triggerSync: false });
+    });
+    $("driveClearAfterSync").addEventListener("change", () => {
+      state.settings.clearAfterSync = $("driveClearAfterSync").checked;
+      if (state.settings.clearAfterSync && drive.isConnected() && state.driveUiState === "synced") {
+        clearBrowserFinancialData();
+        hydrateDriveStatus();
+        showToast("Cleared financial data from browser storage");
+      } else {
+        persistState({ triggerSync: false });
+      }
     });
 
     $("driveConnectBtn").addEventListener("click", async () => {
