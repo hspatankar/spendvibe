@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpendVibe — Daily Expense Flow</title>
+  <title>SpendVibe — Income &amp; Expense Flow</title>
   <meta name="theme-color" content="#10b981" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -37,7 +37,7 @@
         </div>
         <div>
           <h1 class="brand-name">SpendVibe</h1>
-          <p class="brand-sub">Daily expense flow &middot; synced to .xlsx</p>
+          <p class="brand-sub">Income &amp; expenses &middot; SBI, HDFC, Janata Sahakari</p>
         </div>
       </div>
 
@@ -47,14 +47,14 @@
           <span id="driveStatusText">Drive: Setup</span>
         </button>
 
-        <button id="exportXlsxBtn" class="btn btn-ghost" title="Download formatted .xlsx workbook">
+        <button id="exportXlsxBtn" class="btn btn-ghost" title="Download 4-sheet .xlsx workbook (Summary, SBI, HDFC, Janata Sahakari)">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
           </svg>
           <span class="hide-sm">.xlsx</span>
         </button>
 
-        <button id="settingsBtn" class="btn btn-icon" title="Budget & Preferences" aria-label="Settings">
+        <button id="settingsBtn" class="btn btn-icon" title="Budget &amp; Preferences" aria-label="Settings">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
@@ -78,6 +78,9 @@
       </div>
     </header>
 
+    <!-- Bank Account Tabs (matches .xlsx sheets!) -->
+    <nav id="bankTabs" class="bank-tabs" aria-label="Bank account sheets"></nav>
+
     <!-- Vibe Quick Add Bar -->
     <section class="card quick-add-card">
       <form id="quickAddForm" class="quick-add-form" autocomplete="off">
@@ -85,8 +88,8 @@
         <input
           id="quickAddInput"
           type="text"
-          placeholder='Quick add: "240 coffee upi", "1250 uber airport card", "890 groceries yesterday"...'
-          aria-label="Quick add expense"
+          placeholder='Try: "65000 salary sbi", "420 interest hdfc", "1850 dividend", "240 coffee janata upi"...'
+          aria-label="Quick add income or expense"
         />
         <button type="submit" class="btn btn-quick">Log</button>
       </form>
@@ -97,17 +100,16 @@
     <section class="kpi-grid">
       <article class="card kpi-card">
         <div class="kpi-top">
-          <span class="kpi-label">Today's Spend</span>
-          <span id="kpiTodayBadge" class="badge badge-neutral">0 tx</span>
+          <span class="kpi-label">Total Income</span>
+          <span id="kpiIncomeBadge" class="badge badge-emerald">0 tx</span>
         </div>
-        <div class="kpi-value tabular" id="kpiTodayValue">₹0</div>
-        <div class="progress-track"><div id="kpiTodayBar" class="progress-fill"></div></div>
-        <p class="kpi-foot" id="kpiTodayFoot">Daily budget: ₹1,500</p>
+        <div class="kpi-value tabular income-text" id="kpiIncomeValue">₹0</div>
+        <p class="kpi-foot" id="kpiIncomeFoot">Salary, interest &amp; dividends</p>
       </article>
 
       <article class="card kpi-card">
         <div class="kpi-top">
-          <span class="kpi-label">Selected Month</span>
+          <span class="kpi-label">Total Expenses</span>
           <span id="kpiMonthBadge" class="badge badge-neutral">0%</span>
         </div>
         <div class="kpi-value tabular" id="kpiMonthValue">₹0</div>
@@ -117,11 +119,11 @@
 
       <article class="card kpi-card">
         <div class="kpi-top">
-          <span class="kpi-label">Daily Average</span>
-          <span class="badge badge-emerald">rolling</span>
+          <span class="kpi-label">Net Cashflow</span>
+          <span id="kpiSavingsBadge" class="badge badge-neutral">—</span>
         </div>
-        <div class="kpi-value tabular" id="kpiAvgValue">₹0</div>
-        <p class="kpi-foot" id="kpiAvgFoot">Across active spending days</p>
+        <div class="kpi-value tabular" id="kpiNetValue">₹0</div>
+        <p class="kpi-foot" id="kpiNetFoot">Income minus expenses</p>
       </article>
 
       <article class="card kpi-card">
@@ -130,7 +132,7 @@
           <span id="kpiTopPct" class="badge badge-amber">—</span>
         </div>
         <div class="kpi-value kpi-value-sm" id="kpiTopCat">No data yet</div>
-        <p class="kpi-foot tabular" id="kpiTopFoot">Log an expense to start</p>
+        <p class="kpi-foot tabular" id="kpiTopFoot">Log a transaction to start</p>
       </article>
     </section>
 
@@ -139,8 +141,8 @@
       <article class="card chart-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Daily Spend Trend</h2>
-            <p class="card-sub">Click any bar to filter that day</p>
+            <h2 class="card-title">Income vs Expense Trend</h2>
+            <p class="card-sub">Green = income &middot; Coral = expense &middot; click a day to filter</p>
           </div>
           <div class="segmented" role="group" aria-label="Trend window">
             <button type="button" class="seg-btn active" data-range="14">14d</button>
@@ -156,7 +158,10 @@
             <h2 class="card-title">Category Breakdown</h2>
             <p class="card-sub">Click a slice or pill to filter</p>
           </div>
-          <span id="donutMonthLabel" class="badge badge-neutral"></span>
+          <div class="segmented" role="group" aria-label="Breakdown type">
+            <button type="button" class="seg-btn active" data-donut-type="expense">Expense</button>
+            <button type="button" class="seg-btn" data-donut-type="income">Income</button>
+          </div>
         </div>
         <div class="donut-layout">
           <div id="donutChartWrap" class="donut-wrap"></div>
@@ -169,14 +174,19 @@
     <section class="card ledger-card">
       <div class="ledger-head">
         <div>
-          <h2 class="card-title">Expenses</h2>
+          <h2 class="card-title" id="ledgerTitle">Transactions</h2>
           <p class="card-sub" id="ledgerSummary">0 transactions</p>
         </div>
 
         <div class="ledger-controls">
+          <div class="segmented" role="group" aria-label="Filter by type">
+            <button type="button" class="seg-btn active" data-type-filter="all">All</button>
+            <button type="button" class="seg-btn" data-type-filter="expense">Expense</button>
+            <button type="button" class="seg-btn" data-type-filter="income">Income</button>
+          </div>
           <input id="monthFilter" type="month" class="input input-sm" aria-label="Filter month" />
-          <input id="searchInput" type="search" class="input input-sm" placeholder="Search title, note..." aria-label="Search expenses" />
-          <select id="sortSelect" class="input input-sm" aria-label="Sort expenses">
+          <input id="searchInput" type="search" class="input input-sm" placeholder="Search title, note..." aria-label="Search transactions" />
+          <select id="sortSelect" class="input input-sm" aria-label="Sort transactions">
             <option value="date-desc">Newest first</option>
             <option value="date-asc">Oldest first</option>
             <option value="amount-desc">Highest amount</option>
@@ -193,15 +203,22 @@
     </section>
   </div>
 
-  <!-- Add / Edit Expense Modal -->
+  <!-- Add / Edit Transaction Modal -->
   <div id="expenseModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="expenseModalTitle">
     <div class="modal">
       <div class="modal-head">
-        <h3 id="expenseModalTitle">Add Expense</h3>
+        <h3 id="expenseModalTitle">Add Transaction</h3>
         <button class="btn btn-icon btn-close" data-close="expenseModal" aria-label="Close">&times;</button>
       </div>
       <form id="expenseForm" class="modal-body">
         <input type="hidden" id="expId" />
+
+        <div class="type-switch" role="group" aria-label="Transaction type">
+          <button type="button" class="type-btn active expense" data-modal-type="expense">− Expense</button>
+          <button type="button" class="type-btn income" data-modal-type="income">+ Income</button>
+        </div>
+        <input type="hidden" id="expType" value="expense" />
+
         <div class="form-row-2">
           <label class="field">
             <span>Amount</span>
@@ -213,37 +230,48 @@
           </label>
         </div>
 
-        <label class="field">
-          <span>Title / Merchant</span>
-          <input id="expTitle" type="text" required class="input" placeholder="e.g. Blue Tokai Coffee" />
-        </label>
-
         <div class="form-row-2">
+          <label class="field">
+            <span>Bank Account (Sheet Tab)</span>
+            <select id="expAccount" class="input">
+              <option value="SBI">SBI</option>
+              <option value="HDFC">HDFC</option>
+              <option value="Janata Sahakari">Janata Sahakari</option>
+            </select>
+          </label>
           <label class="field">
             <span>Category</span>
             <select id="expCategory" class="input"></select>
           </label>
-          <label class="field">
-            <span>Payment Method</span>
-            <select id="expPayment" class="input">
-              <option value="UPI">UPI</option>
-              <option value="Credit Card">Credit Card</option>
-              <option value="Debit Card">Debit Card</option>
-              <option value="Cash">Cash</option>
-              <option value="Net Banking">Net Banking</option>
-              <option value="Wallet">Wallet</option>
-            </select>
-          </label>
         </div>
 
         <label class="field">
+          <span>Title / Source</span>
+          <input id="expTitle" type="text" required class="input" placeholder="e.g. Monthly Salary, TCS Dividend, Blue Tokai Coffee" />
+        </label>
+
+        <label class="field">
+          <span>Payment Method</span>
+          <select id="expPayment" class="input">
+            <option value="UPI">UPI</option>
+            <option value="NEFT / RTGS">NEFT / RTGS</option>
+            <option value="Auto Credit">Auto Credit</option>
+            <option value="Credit Card">Credit Card</option>
+            <option value="Debit Card">Debit Card</option>
+            <option value="Net Banking">Net Banking</option>
+            <option value="Cash">Cash</option>
+            <option value="Wallet">Wallet</option>
+          </select>
+        </label>
+
+        <label class="field">
           <span>Notes (optional)</span>
-          <textarea id="expNotes" rows="2" class="input" placeholder="Split with friends, invoice #, etc."></textarea>
+          <textarea id="expNotes" rows="2" class="input" placeholder="Reference #, dividend per share, split details..."></textarea>
         </label>
 
         <div class="modal-foot">
           <button type="button" class="btn btn-ghost" data-close="expenseModal">Cancel</button>
-          <button type="submit" class="btn btn-primary" id="saveExpenseBtn">Save Expense</button>
+          <button type="submit" class="btn btn-primary" id="saveExpenseBtn">Save Transaction</button>
         </div>
       </form>
     </div>
@@ -255,7 +283,7 @@
       <div class="modal-head">
         <div>
           <h3 id="driveModalTitle">Google Drive .xlsx Sync</h3>
-          <p class="modal-sub">Keep a real styled Excel workbook synced directly in your Google Drive</p>
+          <p class="modal-sub">Syncs 4 sheets: Summary, SBI, HDFC, and Janata Sahakari</p>
         </div>
         <button class="btn btn-icon btn-close" data-close="driveModal" aria-label="Close">&times;</button>
       </div>
@@ -265,7 +293,7 @@
           <span class="sync-dot lg"></span>
           <div class="drive-banner-text">
             <strong id="driveBannerTitle">Not connected to Google Drive</strong>
-            <span id="driveBannerMeta">Expenses are safely backed up locally. Connect Google Drive to auto-sync your .xlsx file.</span>
+            <span id="driveBannerMeta">Transactions are safely saved locally. Connect Google Drive to auto-sync your .xlsx workbook.</span>
           </div>
           <a id="openInDriveLink" class="btn btn-ghost btn-sm hidden" target="_blank" rel="noopener noreferrer">Open in Drive &nearr;</a>
         </div>
@@ -288,7 +316,7 @@
 
         <label class="toggle-row">
           <input id="driveAutoSync" type="checkbox" checked />
-          <span>Auto-sync <code>.xlsx</code> to Google Drive whenever I add, edit, or delete an expense</span>
+          <span>Auto-sync <code>.xlsx</code> to Google Drive whenever I add, edit, or delete an entry</span>
         </label>
 
         <div class="drive-actions">
@@ -303,7 +331,7 @@
         <div class="local-drive-box">
           <div>
             <strong>Quick alternative (no OAuth needed)</strong>
-            <p class="muted">Download your styled <code>.xlsx</code> file or import one from your Google Drive Desktop folder.</p>
+            <p class="muted">Download your 4-sheet <code>.xlsx</code> file or import one from your Google Drive Desktop folder.</p>
           </div>
           <div class="inline-btns">
             <button type="button" id="downloadXlsxModalBtn" class="btn btn-ghost btn-sm">Download .xlsx</button>
@@ -316,7 +344,7 @@
           <summary>3-minute setup: Get a free Google OAuth Client ID</summary>
           <ol>
             <li>Open <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener noreferrer">Google Cloud Console &rarr; Google Drive API</a> and click <strong>Enable</strong>.</li>
-            <li>Go to <strong>Google Auth Platform / OAuth consent screen</strong> &rarr; pick <strong>External</strong> &rarr; add your Gmail as a <em>Test User</em>.</li>
+            <li>Open <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener noreferrer">Google Auth Platform &rarr; Audience</a> &rarr; add your Gmail as a <em>Test User</em>.</li>
             <li>Go to <strong>Credentials &rarr; Create Credentials &rarr; OAuth client ID &rarr; Web application</strong>.</li>
             <li>Under <strong>Authorized JavaScript origins</strong>, add: <code id="currentOriginCode">http://localhost:8080</code> (click to copy).</li>
             <li>Copy the generated Client ID and paste it above. SpendVibe uses the minimal <code>drive.file</code> scope so it can only access files it creates.</li>
@@ -330,7 +358,7 @@
   <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
     <div class="modal">
       <div class="modal-head">
-        <h3 id="settingsModalTitle">Budget & Preferences</h3>
+        <h3 id="settingsModalTitle">Budget &amp; Preferences</h3>
         <button class="btn btn-icon btn-close" data-close="settingsModal" aria-label="Close">&times;</button>
       </div>
       <form id="settingsForm" class="modal-body">
@@ -347,11 +375,11 @@
 
         <div class="form-row-2">
           <label class="field">
-            <span>Daily Budget</span>
+            <span>Daily Expense Budget</span>
             <input id="setDailyBudget" type="number" min="1" step="50" class="input" />
           </label>
           <label class="field">
-            <span>Monthly Budget</span>
+            <span>Monthly Expense Budget</span>
             <input id="setMonthlyBudget" type="number" min="1" step="100" class="input" />
           </label>
         </div>
@@ -360,7 +388,7 @@
 
         <div class="data-actions">
           <button type="button" id="loadSampleBtn" class="btn btn-ghost btn-sm">Load Sample Data</button>
-          <button type="button" id="clearAllBtn" class="btn btn-danger-ghost btn-sm">Clear All Expenses</button>
+          <button type="button" id="clearAllBtn" class="btn btn-danger-ghost btn-sm">Clear All Data</button>
         </div>
 
         <div class="modal-foot">

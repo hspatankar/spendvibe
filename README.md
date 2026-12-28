@@ -1,16 +1,19 @@
-# SpendVibe — Daily Expense Flow
+# SpendVibe — Income & Expense Flow
 
-A zero-dependency, modern daily expense tracker that exports and syncs a real styled **`.xlsx` workbook** directly to **Google Drive**.
+A zero-dependency, modern daily tracker for **income & expenses** across **SBI**, **HDFC**, and **Janata Sahakari**, syncing a real styled **4-sheet `.xlsx` workbook** directly to **Google Drive**.
 
 ## Features
-- **Quick-Add Natural Input** (`⌘K` / `Ctrl+K`): Type phrases like `240 coffee upi`, `1250 uber airport card`, or `890 groceries yesterday` with live parsed preview chips.
-- **Interactive Bento Dashboard**: Daily & monthly budget progress bars, rolling daily average, top category insight, clickable 14d/30d SVG spend trend chart, and interactive category donut chart.
-- **Real Styled Multi-Sheet `.xlsx`** (generated locally with zero external dependencies):
-  1. `Expenses` — styled header, frozen pane, auto-filter, currency formatting, and `=SUM()` total row
-  2. `Category Summary` — live `=COUNTIF()`, `=SUMIF()`, and `% Share` formulas
-  3. `Daily Summary` — daily transaction count & spend rollups
-- **Google Drive Sync (OAuth 2.0)**: Auto-syncs `Daily_Expenses.xlsx` straight to your Google Drive using the minimal `drive.file` scope (plus manual **Push**, **Pull**, and **Open in Drive**).
-- **Offline-Safe Local Backup**: Auto-saves to `data/state.json` and browser `localStorage`. Includes Dark/Light mode toggle, Undo delete toast, and one-click `.xlsx` export/import.
+- **3 Bank Account Tabs**: `All Banks` | `SBI` | `HDFC` | `Janata Sahakari`, each with live net cashflow, income/expense totals, and its own `.xlsx` sheet tab.
+- **Income & Expense Tracking**: Track **Salary**, **Bank Interest**, **Share Dividend**, **Freelance / Bonus**, and **Refund / Cashback** alongside all expense categories.
+- **Smart Quick-Add Bar** (`⌘K` / `Ctrl+K`): Type phrases like `65000 salary sbi`, `420 interest hdfc`, `1850 dividend`, or `240 coffee janata upi` — auto-detects type, bank, category, and date.
+- **Interactive Dashboard**: Total Income, Expenses vs Budget, Net Cashflow + savings %, grouped **Income vs Expense trend** chart, and **Expense / Income** category donut chart.
+- **Real Styled 4-Sheet `.xlsx`** (local Python engine + SheetJS client-side fallback for GitHub Pages / mobile):
+  1. `Summary` — bank-wise Income, Expense, Net Balance with live formulas + category breakdown
+  2. `SBI` — separate Income & Expense columns, frozen header, auto-filter, `=SUM()` totals
+  3. `HDFC` — same layout for HDFC
+  4. `Janata Sahakari` — same layout for Janata Sahakari
+- **Google Drive Sync (OAuth 2.0)**: Auto-syncs directly to Google Drive using the minimal `drive.file` scope (plus **Push**, **Pull**, and **Open in Drive**).
+- **Mobile PWA Ready**: Add to Home Screen on iPhone or Android from GitHub Pages.
 
 ## Quick Start
 ```bash

@@ -1,5 +1,11 @@
 (() => {
-  const CATEGORIES = [
+  const BANK_ACCOUNTS = [
+    { name: "SBI", color: "#3b82f6", keywords: ["sbi", "state bank"] },
+    { name: "HDFC", color: "#ef4444", keywords: ["hdfc"] },
+    { name: "Janata Sahakari", color: "#f59e0b", keywords: ["janata", "sahakari", "jsb"] },
+  ];
+
+  const EXPENSE_CATEGORIES = [
     { name: "Food & Dining", emoji: "🍜", color: "#f59e0b", keywords: ["coffee", "tea", "chai", "lunch", "dinner", "breakfast", "food", "pizza", "burger", "swiggy", "zomato", "cafe", "restaurant", "snack", "biryani", "drink", "bar", "starbucks", "blue tokai"] },
     { name: "Groceries", emoji: "🛒", color: "#10b981", keywords: ["grocery", "groceries", "blinkit", "zepto", "instamart", "bigbasket", "milk", "veggies", "fruits", "vegetables", "mart", "supermarket", "eggs", "bread"] },
     { name: "Transport", emoji: "🚕", color: "#0ea5e9", keywords: ["uber", "ola", "rapido", "cab", "taxi", "auto", "metro", "bus", "train", "petrol", "fuel", "diesel", "parking", "toll", "commute"] },
@@ -12,12 +18,25 @@
     { name: "Other", emoji: "✨", color: "#64748b", keywords: [] },
   ];
 
+  const INCOME_CATEGORIES = [
+    { name: "Salary", emoji: "💼", color: "#10b981", keywords: ["salary", "payroll", "paycheck", "stipend", "wages"] },
+    { name: "Bank Interest", emoji: "🏦", color: "#0ea5e9", keywords: ["interest", "fd interest", "sb interest", "savings interest", "rd interest"] },
+    { name: "Share Dividend", emoji: "📈", color: "#6366f1", keywords: ["dividend", "dividends", "share dividend", "stock dividend", "equity dividend"] },
+    { name: "Freelance / Bonus", emoji: "💎", color: "#a855f7", keywords: ["freelance", "bonus", "incentive", "consulting", "commission"] },
+    { name: "Refund / Cashback", emoji: "↩️", color: "#14b8a6", keywords: ["refund", "cashback", "reimbursement", "reward"] },
+    { name: "Other Income", emoji: "💰", color: "#22c55e", keywords: ["income", "received", "credit", "rent received"] },
+  ];
+
+  const ALL_CATEGORIES = [...INCOME_CATEGORIES, ...EXPENSE_CATEGORIES];
+
   const PAYMENTS = [
     { name: "UPI", keywords: ["upi", "gpay", "phonepe", "paytm", "bhim", "qr"] },
-    { name: "Credit Card", keywords: ["credit", "cc", "card", "amex", "hdfc", "icici", "visa", "mastercard"] },
+    { name: "NEFT / RTGS", keywords: ["neft", "rtgs", "imps", "transfer"] },
+    { name: "Auto Credit", keywords: ["auto credit", "autocredit", "ecs", "nach", "ach"] },
+    { name: "Credit Card", keywords: ["credit", "cc", "card", "amex", "visa", "mastercard"] },
     { name: "Debit Card", keywords: ["debit", "dc", "atm"] },
+    { name: "Net Banking", keywords: ["netbank", "netbanking", "bank"] },
     { name: "Cash", keywords: ["cash", "notes"] },
-    { name: "Net Banking", keywords: ["netbank", "neft", "imps", "bank", "transfer"] },
     { name: "Wallet", keywords: ["wallet", "amazonpay", "simpl", "lazypay"] },
   ];
 
@@ -30,7 +49,6 @@
   };
 
   const LOCAL_STATE_KEY = "spendvibe_state_v1";
-
   const drive = new window.DriveSync();
 
   const defaultSettings = () => ({
@@ -47,16 +65,18 @@
     expenses: [],
     settings: defaultSettings(),
     filters: {
+      account: "All", // All | SBI | HDFC | Janata Sahakari
+      type: "all",    // all | expense | income
       month: todayIso().slice(0, 7),
       category: "All",
       search: "",
       sort: "date-desc",
       date: "",
       trendRange: 14,
+      donutType: "expense",
     },
     driveUiState: "disconnected",
     syncTimer: null,
-    lastDeleted: null,
     serverOnline: false,
   };
 
@@ -64,49 +84,86 @@
 
   function todayIso() {
     const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
   function offsetDateIso(daysAgo) {
     const d = new Date();
     d.setDate(d.getDate() - daysAgo);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
   function uid() {
-    return "exp-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+    return "tx-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+  }
+
+  function normalizeAccount(raw) {
+    const v = String(raw || "").toLowerCase();
+    if (v.includes("hdfc")) return "HDFC";
+    if (v.includes("janata") || v.includes("sahakari")) return "Janata Sahakari";
+    return "SBI";
+  }
+
+  function normalizeType(raw, category = "") {
+    const v = String(raw || "").toLowerCase();
+    if (v === "income" || v === "credit" || v === "in") return "income";
+    if (v === "expense" || v === "debit" || v === "out") return "expense";
+    if (INCOME_CATEGORIES.some((c) => c.name === category)) return "income";
+    return "expense";
+  }
+
+  function normalizeEntry(raw) {
+    const category = raw.category || (raw.type === "income" ? "Other Income" : "Other");
+    const type = normalizeType(raw.type, category);
+    return {
+      ...raw,
+      type,
+      account: normalizeAccount(raw.account),
+      category,
+      payment: raw.payment || (type === "income" ? "NEFT / RTGS" : "UPI"),
+      amount: Math.round(Number(raw.amount || 0) * 100) / 100,
+      notes: raw.notes || "",
+      currency: raw.currency || state.settings.currency,
+    };
+  }
+
+  function getBank(name) {
+    return BANK_ACCOUNTS.find((b) => b.name === name) || BANK_ACCOUNTS[0];
   }
 
   function getCat(name) {
-    return CATEGORIES.find((c) => c.name === name) || CATEGORIES[CATEGORIES.length - 1];
+    return ALL_CATEGORIES.find((c) => c.name === name) || EXPENSE_CATEGORIES[EXPENSE_CATEGORIES.length - 1];
   }
 
   function fmtMoney(amount, opts = {}) {
     const cur = CURRENCIES[state.settings.currency] || CURRENCIES.INR;
     const num = Number(amount || 0);
-    const showDecimals = opts.decimals ?? (Math.abs(num - Math.round(num)) > 0.005);
-    return new Intl.NumberFormat(cur.locale, {
+    const showDecimals = opts.decimals ?? Math.abs(num - Math.round(num)) > 0.005;
+    const absStr = new Intl.NumberFormat(cur.locale, {
       style: "currency",
       currency: state.settings.currency || "INR",
       minimumFractionDigits: showDecimals ? 2 : 0,
       maximumFractionDigits: showDecimals ? 2 : 0,
-    }).format(num);
+    }).format(Math.abs(num));
+    if (opts.signed) {
+      if (num > 0) return `+${absStr}`;
+      if (num < 0) return `−${absStr}`;
+    } else if (num < 0) {
+      return `−${absStr}`;
+    }
+    return absStr;
   }
 
   function fmtDayLabel(iso) {
-    const today = todayIso();
-    const yest = offsetDateIso(1);
-    if (iso === today) return "Today";
-    if (iso === yest) return "Yesterday";
+    if (iso === todayIso()) return "Today";
+    if (iso === offsetDateIso(1)) return "Yesterday";
     const [y, m, d] = iso.split("-").map(Number);
-    const dt = new Date(y, m - 1, d);
-    return dt.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: y !== new Date().getFullYear() ? "numeric" : undefined });
+    return new Date(y, m - 1, d).toLocaleDateString("en-IN", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: y !== new Date().getFullYear() ? "numeric" : undefined,
+    });
   }
 
   function fmtMonthLabel(ym) {
@@ -147,14 +204,13 @@
 
   /* Persistence */
   async function loadInitialState() {
-    // 1. Try local Python server
     try {
       const res = await fetch("/api/state", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         state.serverOnline = true;
-        state.expenses = Array.isArray(data.expenses) ? data.expenses : [];
         state.settings = { ...defaultSettings(), ...(data.settings || {}) };
+        state.expenses = (Array.isArray(data.expenses) ? data.expenses : []).map(normalizeEntry);
         localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify({ expenses: state.expenses, settings: state.settings }));
         return;
       }
@@ -162,12 +218,11 @@
       state.serverOnline = false;
     }
 
-    // 2. Fallback to localStorage
     try {
       const cached = JSON.parse(localStorage.getItem(LOCAL_STATE_KEY) || "null");
       if (cached) {
-        state.expenses = Array.isArray(cached.expenses) ? cached.expenses : [];
         state.settings = { ...defaultSettings(), ...(cached.settings || {}) };
+        state.expenses = (Array.isArray(cached.expenses) ? cached.expenses : []).map(normalizeEntry);
       }
     } catch {
       // ignore
@@ -199,83 +254,132 @@
     }, 1100);
   }
 
+  /* Multi-sheet Client-Side .xlsx Builder (Summary + SBI + HDFC + Janata Sahakari) */
   function buildXlsxBlobClientSide() {
     if (!window.XLSX) {
       throw new Error("Spreadsheet library did not load. Check your internet connection and reload.");
     }
     const XLSX = window.XLSX;
     const wb = XLSX.utils.book_new();
-    const sorted = [...state.expenses].sort((a, b) =>
-      (b.date + (b.createdAt || "")).localeCompare(a.date + (a.createdAt || ""))
-    );
+    const bankNames = BANK_ACCOUNTS.map((b) => b.name);
 
-    // Sheet 1: Expenses
-    const expRows = [["Date", "Title", "Category", "Payment Method", "Amount", "Currency", "Notes", "ID"]];
-    for (const e of sorted) {
-      expRows.push([
-        e.date || "",
-        e.title || "",
-        e.category || "Other",
-        e.payment || "UPI",
-        Number(e.amount || 0),
-        e.currency || state.settings.currency,
-        e.notes || "",
-        e.id || "",
-      ]);
-    }
-    const wsExp = XLSX.utils.aoa_to_sheet(expRows);
-    wsExp["!cols"] = [{ wch: 13 }, { wch: 28 }, { wch: 18 }, { wch: 16 }, { wch: 13 }, { wch: 9 }, { wch: 30 }, { wch: 22 }];
-    if (sorted.length > 0) {
-      const totalRow = sorted.length + 2;
-      const grand = sorted.reduce((s, e) => s + Number(e.amount || 0), 0);
-      XLSX.utils.sheet_add_aoa(
-        wsExp,
-        [["TOTAL", `${sorted.length} transactions`, "", "", { f: `SUM(E2:E${sorted.length + 1})`, v: grand }, state.settings.currency, "", ""]],
-        { origin: `A${totalRow}` }
-      );
-      wsExp["!autofilter"] = { ref: `A1:H${sorted.length + 1}` };
-    }
-    XLSX.utils.book_append_sheet(wb, wsExp, "Expenses");
+    const bankStats = {};
+    const bankSheets = {};
 
-    // Sheet 2: Category Summary
-    const catTotals = {};
-    let grandTotal = 0;
-    for (const e of state.expenses) {
-      const c = e.category || "Other";
-      if (!catTotals[c]) catTotals[c] = { count: 0, total: 0 };
-      catTotals[c].count += 1;
-      catTotals[c].total += Number(e.amount || 0);
-      grandTotal += Number(e.amount || 0);
+    for (const acc of bankNames) {
+      const rows = state.expenses
+        .filter((e) => normalizeAccount(e.account) === acc)
+        .sort((a, b) => (b.date + (b.createdAt || "")).localeCompare(a.date + (a.createdAt || "")));
+
+      const aoa = [["Date", "Type", "Title", "Category", "Payment Method", "Income", "Expense", "Currency", "Notes", "ID"]];
+      let incTotal = 0;
+      let expTotal = 0;
+      for (const e of rows) {
+        const isInc = e.type === "income";
+        const amt = Number(e.amount || 0);
+        if (isInc) incTotal += amt;
+        else expTotal += amt;
+        aoa.push([
+          e.date || "",
+          isInc ? "Income" : "Expense",
+          e.title || "",
+          e.category || (isInc ? "Other Income" : "Other"),
+          e.payment || "UPI",
+          isInc ? amt : "",
+          isInc ? "" : amt,
+          e.currency || state.settings.currency,
+          e.notes || "",
+          e.id || "",
+        ]);
+      }
+
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws["!cols"] = [{ wch: 13 }, { wch: 11 }, { wch: 28 }, { wch: 19 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 9 }, { wch: 28 }, { wch: 22 }];
+      if (rows.length > 0) {
+        const lr = rows.length + 1;
+        XLSX.utils.sheet_add_aoa(
+          ws,
+          [[
+            "TOTAL",
+            acc,
+            `${rows.length} transactions`,
+            "",
+            "",
+            { f: `SUM(F2:F${lr})`, v: Math.round(incTotal * 100) / 100 },
+            { f: `SUM(G2:G${lr})`, v: Math.round(expTotal * 100) / 100 },
+            state.settings.currency,
+            `Net: ${(incTotal - expTotal).toFixed(2)}`,
+            "",
+          ]],
+          { origin: `A${lr + 1}` }
+        );
+        ws["!autofilter"] = { ref: `A1:J${lr}` };
+      }
+      bankSheets[acc] = ws;
+      bankStats[acc] = { count: rows.length, lastRow: Math.max(1, rows.length + 1), incTotal, expTotal };
     }
-    const catNames = [...new Set([...CATEGORIES.map((c) => c.name), ...Object.keys(catTotals)])];
-    const catRows = [["Category", "Transactions", "Total Spent", "% Share"]];
-    catNames.forEach((name) => {
-      const info = catTotals[name] || { count: 0, total: 0 };
-      catRows.push([name, info.count, Math.round(info.total * 100) / 100, grandTotal > 0 ? info.total / grandTotal : 0]);
+
+    // Sheet 1: Summary
+    const sumAoa = [
+      ["SpendVibe — Bank Account Summary"],
+      [],
+      ["Bank Account", "Transactions", "Total Income", "Total Expense", "Net Balance"],
+    ];
+    let grandCount = 0;
+    let grandInc = 0;
+    let grandExp = 0;
+    bankNames.forEach((acc, i) => {
+      const r = i + 4;
+      const st = bankStats[acc];
+      grandCount += st.count;
+      grandInc += st.incTotal;
+      grandExp += st.expTotal;
+      const ref = acc.includes(" ") ? `'${acc}'` : acc;
+      if (st.count > 0) {
+        sumAoa.push([
+          acc,
+          { f: `COUNTA(${ref}!C2:C${st.lastRow})`, v: st.count },
+          { f: `SUM(${ref}!F2:F${st.lastRow})`, v: Math.round(st.incTotal * 100) / 100 },
+          { f: `SUM(${ref}!G2:G${st.lastRow})`, v: Math.round(st.expTotal * 100) / 100 },
+          { f: `C${r}-D${r}`, v: Math.round((st.incTotal - st.expTotal) * 100) / 100 },
+        ]);
+      } else {
+        sumAoa.push([acc, 0, 0, 0, { f: `C${r}-D${r}`, v: 0 }]);
+      }
     });
-    catRows.push(["TOTAL", state.expenses.length, Math.round(grandTotal * 100) / 100, grandTotal > 0 ? 1 : 0]);
-    const wsCat = XLSX.utils.aoa_to_sheet(catRows);
-    wsCat["!cols"] = [{ wch: 22 }, { wch: 14 }, { wch: 16 }, { wch: 12 }];
-    XLSX.utils.book_append_sheet(wb, wsCat, "Category Summary");
+    const totR = 4 + bankNames.length;
+    sumAoa.push([
+      "ALL BANKS TOTAL",
+      { f: `SUM(B4:B${totR - 1})`, v: grandCount },
+      { f: `SUM(C4:C${totR - 1})`, v: Math.round(grandInc * 100) / 100 },
+      { f: `SUM(D4:D${totR - 1})`, v: Math.round(grandExp * 100) / 100 },
+      { f: `C${totR}-D${totR}`, v: Math.round((grandInc - grandExp) * 100) / 100 },
+    ]);
 
-    // Sheet 3: Daily Summary
-    const dayTotals = {};
+    sumAoa.push([]);
+    sumAoa.push(["Category Breakdown (All Banks)"]);
+    sumAoa.push(["Category", "Type", "Transactions", "Total Amount"]);
+    const catMap = new Map();
     for (const e of state.expenses) {
-      const d = e.date || "";
-      if (!dayTotals[d]) dayTotals[d] = { count: 0, total: 0 };
-      dayTotals[d].count += 1;
-      dayTotals[d].total += Number(e.amount || 0);
+      const k = `${e.type}::${e.category}`;
+      const cur = catMap.get(k) || { type: e.type, category: e.category, count: 0, total: 0 };
+      cur.count += 1;
+      cur.total += Number(e.amount || 0);
+      catMap.set(k, cur);
     }
-    const dayRows = [["Date", "Transactions", "Total Spent"]];
-    Object.keys(dayTotals)
-      .sort()
-      .reverse()
-      .forEach((d) => {
-        dayRows.push([d, dayTotals[d].count, Math.round(dayTotals[d].total * 100) / 100]);
+    Array.from(catMap.values())
+      .sort((a, b) => (a.type === b.type ? b.total - a.total : a.type === "income" ? -1 : 1))
+      .forEach((row) => {
+        sumAoa.push([row.category, row.type === "income" ? "Income" : "Expense", row.count, Math.round(row.total * 100) / 100]);
       });
-    const wsDay = XLSX.utils.aoa_to_sheet(dayRows);
-    wsDay["!cols"] = [{ wch: 14 }, { wch: 14 }, { wch: 16 }];
-    XLSX.utils.book_append_sheet(wb, wsDay, "Daily Summary");
+
+    const wsSum = XLSX.utils.aoa_to_sheet(sumAoa);
+    wsSum["!cols"] = [{ wch: 24 }, { wch: 15 }, { wch: 17 }, { wch: 17 }, { wch: 17 }];
+
+    XLSX.utils.book_append_sheet(wb, wsSum, "Summary");
+    for (const acc of bankNames) {
+      XLSX.utils.book_append_sheet(wb, bankSheets[acc], acc);
+    }
 
     const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
     return new Blob([out], {
@@ -289,39 +393,70 @@
     }
     const XLSX = window.XLSX;
     const wb = XLSX.read(buffer, { type: "array", cellDates: true });
-    const sheetName = wb.SheetNames.find((n) => n.toLowerCase() === "expenses") || wb.SheetNames[0];
-    const ws = wb.Sheets[sheetName];
-    const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
-    const parsed = [];
-    rows.forEach((row, idx) => {
-      const norm = {};
-      for (const [k, v] of Object.entries(row)) norm[String(k).trim().toLowerCase()] = v;
-      const rawDate = norm["date"] ?? norm["day"] ?? "";
-      if (String(rawDate).trim().toUpperCase() === "TOTAL") return;
-      const rawAmt = String(norm["amount"] ?? norm["cost"] ?? norm["price"] ?? "").replace(/[^0-9.\-]/g, "");
-      const amount = parseFloat(rawAmt);
-      if (!Number.isFinite(amount) || amount <= 0) return;
+    const bankLower = new Set(["sbi", "hdfc", "janata sahakari"]);
+    const bankSheetNames = wb.SheetNames.filter((n) => bankLower.has(n.trim().toLowerCase()));
+    const targetNames = bankSheetNames.length
+      ? bankSheetNames
+      : wb.SheetNames.filter((n) => !n.toLowerCase().includes("summary"));
 
-      let dateIso = todayIso();
-      if (rawDate instanceof Date && !Number.isNaN(rawDate.getTime())) {
-        dateIso = `${rawDate.getFullYear()}-${String(rawDate.getMonth() + 1).padStart(2, "0")}-${String(rawDate.getDate()).padStart(2, "0")}`;
-      } else if (/^\d{4}-\d{2}-\d{2}/.test(String(rawDate))) {
-        dateIso = String(rawDate).slice(0, 10);
-      }
-      const title = String(norm["title"] ?? norm["description"] ?? norm["item"] ?? "").trim();
-      const category = String(norm["category"] ?? "Other").trim() || "Other";
-      parsed.push({
-        id: String(norm["id"] || `imp-${dateIso}-${idx + 2}-${Math.round(amount * 100)}`),
-        date: dateIso,
-        title: title || category,
-        category,
-        payment: String(norm["payment method"] ?? norm["payment"] ?? "UPI").trim() || "UPI",
-        amount: Math.round(amount * 100) / 100,
-        currency: String(norm["currency"] || state.settings.currency).trim() || "INR",
-        notes: String(norm["notes"] ?? norm["note"] ?? "").trim(),
-        createdAt: `${dateIso}T12:00:00.000Z`,
+    const parsed = [];
+    for (const sheetName of targetNames) {
+      const ws = wb.Sheets[sheetName];
+      const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
+      const defaultAcc = normalizeAccount(sheetName);
+      rows.forEach((row, idx) => {
+        const norm = {};
+        for (const [k, v] of Object.entries(row)) norm[String(k).trim().toLowerCase()] = v;
+        const rawDate = norm["date"] ?? norm["day"] ?? "";
+        if (String(rawDate).trim().toUpperCase() === "TOTAL") return;
+
+        const hasSplit = "income" in norm || "expense" in norm;
+        let type = "expense";
+        let amount = 0;
+        const categoryRaw = String(norm["category"] ?? "").trim();
+
+        if (hasSplit) {
+          const inc = parseFloat(String(norm["income"] ?? "").replace(/[^0-9.\-]/g, "")) || 0;
+          const exp = parseFloat(String(norm["expense"] ?? "").replace(/[^0-9.\-]/g, "")) || 0;
+          if (inc > 0 && exp <= 0) {
+            type = "income";
+            amount = inc;
+          } else if (exp > 0) {
+            type = "expense";
+            amount = exp;
+          } else {
+            return;
+          }
+        } else {
+          amount = parseFloat(String(norm["amount"] ?? norm["cost"] ?? norm["price"] ?? "").replace(/[^0-9.\-]/g, "")) || 0;
+          if (amount <= 0) return;
+          type = normalizeType(norm["type"], categoryRaw);
+        }
+
+        let dateIso = todayIso();
+        if (rawDate instanceof Date && !Number.isNaN(rawDate.getTime())) {
+          dateIso = `${rawDate.getFullYear()}-${String(rawDate.getMonth() + 1).padStart(2, "0")}-${String(rawDate.getDate()).padStart(2, "0")}`;
+        } else if (/^\d{4}-\d{2}-\d{2}/.test(String(rawDate))) {
+          dateIso = String(rawDate).slice(0, 10);
+        }
+        const category = categoryRaw || (type === "income" ? "Other Income" : "Other");
+        const title = String(norm["title"] ?? norm["description"] ?? norm["item"] ?? "").trim();
+        const account = normalizeAccount(norm["account"] || norm["bank"] || defaultAcc);
+        parsed.push({
+          id: String(norm["id"] || `imp-${account.slice(0, 3).toLowerCase()}-${dateIso}-${idx + 2}-${Math.round(amount * 100)}`),
+          type,
+          account,
+          date: dateIso,
+          title: title || category,
+          category,
+          payment: String(norm["payment method"] ?? norm["payment"] ?? (type === "income" ? "NEFT / RTGS" : "UPI")).trim() || "UPI",
+          amount: Math.round(amount * 100) / 100,
+          currency: String(norm["currency"] || state.settings.currency).trim() || "INR",
+          notes: String(norm["notes"] ?? norm["note"] ?? "").trim(),
+          createdAt: `${dateIso}T12:00:00.000Z`,
+        });
       });
-    });
+    }
     return parsed;
   }
 
@@ -356,7 +491,7 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast(`Exported ${name} (${state.expenses.length} rows)`);
+      showToast(`Exported ${name} (Summary, SBI, HDFC, Janata Sahakari)`);
     } catch (err) {
       showToast(err.message || "Could not export .xlsx", { type: "err" });
     }
@@ -372,19 +507,15 @@
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Import failed");
-      incoming = Array.isArray(data.expenses) ? data.expenses : [];
+      incoming = (Array.isArray(data.expenses) ? data.expenses : []).map(normalizeEntry);
     } else {
-      incoming = parseXlsxBufferClientSide(buffer);
+      incoming = parseXlsxBufferClientSide(buffer).map(normalizeEntry);
     }
     const byId = new Map(state.expenses.map((e) => [e.id, e]));
     let added = 0;
     for (const item of incoming) {
-      if (!byId.has(item.id)) {
-        byId.set(item.id, item);
-        added++;
-      } else {
-        byId.set(item.id, item);
-      }
+      if (!byId.has(item.id)) added++;
+      byId.set(item.id, item);
     }
     state.expenses = Array.from(byId.values());
     persistState({ triggerSync: false });
@@ -395,12 +526,9 @@
   /* Google Drive UI & Actions */
   function setDriveUiState(mode, pillText) {
     state.driveUiState = mode;
-    const pill = $("driveStatusBtn");
-    const txt = $("driveStatusText");
-    const banner = $("driveBanner");
-    pill.dataset.state = mode;
-    banner.dataset.state = mode;
-    txt.textContent = pillText;
+    $("driveStatusBtn").dataset.state = mode;
+    $("driveBanner").dataset.state = mode;
+    $("driveStatusText").textContent = pillText;
 
     const connected = drive.isConnected();
     $("drivePushBtn").disabled = !connected;
@@ -423,7 +551,7 @@
       const when = drive.lastSyncedAt ? new Date(drive.lastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "just now";
       metaEl.textContent = `${state.settings.driveFolderName} / ${state.settings.driveFileName} • Last synced ${when}`;
     } else if (mode === "syncing") {
-      titleEl.textContent = "Syncing workbook to Google Drive…";
+      titleEl.textContent = "Syncing 4-sheet workbook to Google Drive…";
       metaEl.textContent = `Uploading ${state.settings.driveFileName}`;
     } else if (mode === "error") {
       titleEl.textContent = "Google Drive sync needs attention";
@@ -433,18 +561,14 @@
       metaEl.textContent = `Last synced ${new Date(drive.lastSyncedAt).toLocaleString()}`;
     } else {
       titleEl.textContent = "Not connected to Google Drive";
-      metaEl.textContent = "Expenses are safely backed up locally. Connect Google Drive to auto-sync your .xlsx file.";
+      metaEl.textContent = "Transactions are safely saved locally. Connect Google Drive to auto-sync your .xlsx workbook.";
     }
   }
 
   function hydrateDriveStatus() {
-    if (drive.isConnected()) {
-      setDriveUiState("synced", "Drive: Synced");
-    } else if (drive.isConfigured() && drive.fileId) {
-      setDriveUiState("pending", "Drive: Reconnect");
-    } else {
-      setDriveUiState("disconnected", "Drive: Setup");
-    }
+    if (drive.isConnected()) setDriveUiState("synced", "Drive: Synced");
+    else if (drive.isConfigured() && drive.fileId) setDriveUiState("pending", "Drive: Reconnect");
+    else setDriveUiState("disconnected", "Drive: Setup");
   }
 
   async function pushToDrive({ silent = false } = {}) {
@@ -453,7 +577,7 @@
       const blob = await buildXlsxBlob();
       await drive.uploadXlsx(blob, state.settings.driveFileName, state.settings.driveFolderName);
       setDriveUiState("synced", "Drive: Synced");
-      if (!silent) showToast(`Synced ${state.settings.driveFileName} to Google Drive`);
+      if (!silent) showToast(`Synced ${state.settings.driveFileName} (4 sheets) to Google Drive`);
     } catch (err) {
       setDriveUiState("error", "Drive: Error");
       showToast(err.message || "Google Drive sync failed", { type: "err", timeout: 5200 });
@@ -472,31 +596,41 @@
     }
   }
 
-  /* Quick Add Smart Parser */
+  /* Quick Add Smart Parser (Expense + Income + Bank detection!) */
   function parseQuickText(input) {
     const raw = (input || "").trim();
     if (!raw) return null;
 
-    // Extract amount (supports ₹, $, comma-separated numbers, decimals)
-    const amtMatch = raw.match(/(?:₹|\$|€|£|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d{1,2})?)/i);
+    const amtMatch = raw.match(/([+-]?)\s*(?:₹|\$|€|£|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d{1,2})?)/i);
     if (!amtMatch) return null;
-    const amount = parseFloat(amtMatch[1].replace(/,/g, ""));
+    const explicitPlus = amtMatch[1] === "+";
+    const amount = parseFloat(amtMatch[2].replace(/,/g, ""));
     if (!Number.isFinite(amount) || amount <= 0) return null;
 
     let remainder = (raw.slice(0, amtMatch.index) + " " + raw.slice(amtMatch.index + amtMatch[0].length)).trim();
-    const lower = remainder.toLowerCase();
 
-    // Detect date keyword
+    // Detect date
     let date = todayIso();
-    if (/\byesterday\b|\byest\b/i.test(lower)) {
+    if (/\byesterday\b|\byest\b/i.test(remainder)) {
       date = offsetDateIso(1);
       remainder = remainder.replace(/\byesterday\b|\byest\b/gi, "").trim();
-    } else if (/\btoday\b/i.test(lower)) {
+    } else if (/\btoday\b/i.test(remainder)) {
       remainder = remainder.replace(/\btoday\b/gi, "").trim();
     }
 
+    // Detect bank account (default to active tab if specific bank is selected, else SBI)
+    let account = state.filters.account !== "All" ? state.filters.account : "SBI";
+    for (const b of BANK_ACCOUNTS) {
+      const hit = b.keywords.find((kw) => new RegExp(`\\b${kw}\\b`, "i").test(remainder));
+      if (hit) {
+        account = b.name;
+        remainder = remainder.replace(new RegExp(`\\b${hit}\\b`, "gi"), "").trim();
+        break;
+      }
+    }
+
     // Detect payment method
-    let payment = "UPI";
+    let payment = "";
     for (const p of PAYMENTS) {
       const hit = p.keywords.find((kw) => new RegExp(`\\b${kw}\\b`, "i").test(remainder));
       if (hit) {
@@ -506,34 +640,69 @@
       }
     }
 
-    // Detect category
-    let category = "Other";
-    const checkText = remainder.toLowerCase();
-    for (const c of CATEGORIES) {
-      if (c.keywords.some((kw) => checkText.includes(kw))) {
+    // Detect Income category first
+    const checkLower = remainder.toLowerCase();
+    let type = explicitPlus ? "income" : "expense";
+    let category = "";
+    for (const c of INCOME_CATEGORIES) {
+      if (c.keywords.some((kw) => checkLower.includes(kw))) {
+        type = "income";
         category = c.name;
         break;
       }
     }
+    if (!category) {
+      if (type === "income") {
+        category = "Other Income";
+      } else {
+        for (const c of EXPENSE_CATEGORIES) {
+          if (c.keywords.some((kw) => checkLower.includes(kw))) {
+            category = c.name;
+            break;
+          }
+        }
+        category = category || "Other";
+      }
+    }
 
+    if (!payment) payment = type === "income" ? "Auto Credit" : "UPI";
     const title = remainder.replace(/\s+/g, " ").trim().replace(/^[-,:]+|[-,:]+$/g, "");
     const prettyTitle = title ? title.charAt(0).toUpperCase() + title.slice(1) : category;
 
-    return { amount: Math.round(amount * 100) / 100, title: prettyTitle, category, payment, date };
+    return {
+      type,
+      account,
+      amount: Math.round(amount * 100) / 100,
+      title: prettyTitle,
+      category,
+      payment,
+      date,
+    };
   }
 
-  /* Filtering */
-  function getMonthExpenses() {
+  /* Filtering helpers */
+  function getMonthItems() {
     const m = state.filters.month;
     return m ? state.expenses.filter((e) => (e.date || "").startsWith(m)) : state.expenses.slice();
   }
 
-  function getFilteredExpenses() {
-    let list = getMonthExpenses();
+  function getScopedItems() {
+    let list = getMonthItems();
+    if (state.filters.account !== "All") {
+      list = list.filter((e) => e.account === state.filters.account);
+    }
+    return list;
+  }
+
+  function getFilteredItems() {
+    let list = getScopedItems();
+    if (state.filters.type !== "all") {
+      list = list.filter((e) => e.type === state.filters.type);
+    }
     if (state.filters.date) {
       list = list.filter((e) => e.date === state.filters.date);
     }
-    if (state.filters.category && state.filters.category !== "All") {
+    if (state.filters.category !== "All") {
       list = list.filter((e) => e.category === state.filters.category);
     }
     if (state.filters.search) {
@@ -542,6 +711,7 @@
         (e) =>
           (e.title || "").toLowerCase().includes(q) ||
           (e.category || "").toLowerCase().includes(q) ||
+          (e.account || "").toLowerCase().includes(q) ||
           (e.payment || "").toLowerCase().includes(q) ||
           (e.notes || "").toLowerCase().includes(q)
       );
@@ -564,56 +734,93 @@
     $("themeIconMoon").classList.toggle("hidden", !isLight);
   }
 
+  function renderBankTabs() {
+    const wrap = $("bankTabs");
+    const monthItems = getMonthItems();
+    const tabs = [
+      { name: "All", label: "All Banks", color: "#10b981" },
+      ...BANK_ACCOUNTS.map((b) => ({ name: b.name, label: b.name, color: b.color })),
+    ];
+
+    wrap.innerHTML = tabs
+      .map((t) => {
+        const subset = t.name === "All" ? monthItems : monthItems.filter((e) => e.account === t.name);
+        const inc = subset.filter((e) => e.type === "income").reduce((s, e) => s + Number(e.amount || 0), 0);
+        const exp = subset.filter((e) => e.type === "expense").reduce((s, e) => s + Number(e.amount || 0), 0);
+        const net = inc - exp;
+        const active = state.filters.account === t.name ? "active" : "";
+        return `
+          <button type="button" class="bank-tab ${active}" data-bank="${escapeHtml(t.name)}" style="--bank-color:${t.color}">
+            <div class="bank-tab-top">
+              <span class="bank-tab-name"><span class="bank-dot"></span>${escapeHtml(t.label)}</span>
+              <span class="bank-tab-count">${subset.length} tx</span>
+            </div>
+            <div class="bank-tab-net tabular ${net > 0 ? "income-text" : net < 0 ? "expense-text" : ""}">${escapeHtml(fmtMoney(net, { signed: true, decimals: false }))}</div>
+            <div class="bank-tab-sub tabular">+${escapeHtml(fmtMoney(inc, { decimals: false }))} / −${escapeHtml(fmtMoney(exp, { decimals: false }))}</div>
+          </button>
+        `;
+      })
+      .join("");
+
+    wrap.querySelectorAll(".bank-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.filters.account = btn.dataset.bank;
+        renderAll();
+      });
+    });
+  }
+
   function renderKpis() {
-    const today = todayIso();
-    const todayItems = state.expenses.filter((e) => e.date === today);
-    const todayTotal = todayItems.reduce((s, e) => s + Number(e.amount || 0), 0);
-    const dailyBudget = Math.max(1, Number(state.settings.dailyBudget || 1500));
-    const todayPct = (todayTotal / dailyBudget) * 100;
+    const scoped = getScopedItems();
+    const incItems = scoped.filter((e) => e.type === "income");
+    const expItems = scoped.filter((e) => e.type === "expense");
+    const totalInc = incItems.reduce((s, e) => s + Number(e.amount || 0), 0);
+    const totalExp = expItems.reduce((s, e) => s + Number(e.amount || 0), 0);
+    const net = totalInc - totalExp;
+    const scopeLabel = state.filters.account === "All" ? fmtMonthLabel(state.filters.month) : `${state.filters.account} • ${fmtMonthLabel(state.filters.month)}`;
 
-    $("kpiTodayValue").textContent = fmtMoney(todayTotal);
-    $("kpiTodayBadge").textContent = `${todayItems.length} tx`;
-    const todayBar = $("kpiTodayBar");
-    todayBar.style.width = `${Math.min(100, todayPct)}%`;
-    todayBar.classList.toggle("progress-over", todayPct > 100);
-    $("kpiTodayFoot").textContent =
-      todayPct > 100
-        ? `Over daily budget by ${fmtMoney(todayTotal - dailyBudget)}`
-        : `${fmtMoney(dailyBudget - todayTotal)} left of ${fmtMoney(dailyBudget)}`;
+    $("kpiIncomeValue").textContent = fmtMoney(totalInc);
+    $("kpiIncomeBadge").textContent = `${incItems.length} tx`;
+    $("kpiIncomeFoot").textContent = scopeLabel;
 
-    const monthItems = getMonthExpenses();
-    const monthTotal = monthItems.reduce((s, e) => s + Number(e.amount || 0), 0);
     const monthlyBudget = Math.max(1, Number(state.settings.monthlyBudget || 40000));
-    const monthPct = (monthTotal / monthlyBudget) * 100;
-
-    $("kpiMonthValue").textContent = fmtMoney(monthTotal);
+    const budgetPct = (totalExp / monthlyBudget) * 100;
+    $("kpiMonthValue").textContent = fmtMoney(totalExp);
     const mbBadge = $("kpiMonthBadge");
-    mbBadge.textContent = `${Math.round(monthPct)}%`;
-    mbBadge.className = `badge ${monthPct > 100 ? "badge-rose" : monthPct > 80 ? "badge-amber" : "badge-indigo"}`;
+    mbBadge.textContent = `${Math.round(budgetPct)}%`;
+    mbBadge.className = `badge ${budgetPct > 100 ? "badge-rose" : budgetPct > 80 ? "badge-amber" : "badge-indigo"}`;
     const monthBar = $("kpiMonthBar");
-    monthBar.style.width = `${Math.min(100, monthPct)}%`;
-    monthBar.classList.toggle("progress-over", monthPct > 100);
-    $("kpiMonthFoot").textContent = `${fmtMonthLabel(state.filters.month)} • Budget ${fmtMoney(monthlyBudget)}`;
+    monthBar.style.width = `${Math.min(100, budgetPct)}%`;
+    monthBar.classList.toggle("progress-over", budgetPct > 100);
+    $("kpiMonthFoot").textContent = `Budget ${fmtMoney(monthlyBudget)}`;
 
-    const activeDays = new Set(monthItems.map((e) => e.date)).size;
-    const avg = activeDays > 0 ? monthTotal / activeDays : 0;
-    $("kpiAvgValue").textContent = fmtMoney(avg);
-    $("kpiAvgFoot").textContent = activeDays > 0 ? `Across ${activeDays} spending day${activeDays === 1 ? "" : "s"}` : "No spending recorded in month";
+    const netEl = $("kpiNetValue");
+    netEl.textContent = fmtMoney(net, { signed: true });
+    netEl.className = `kpi-value tabular ${net > 0 ? "income-text" : net < 0 ? "expense-text" : ""}`;
+    const savBadge = $("kpiSavingsBadge");
+    if (totalInc > 0) {
+      const savingsRate = Math.round((net / totalInc) * 100);
+      savBadge.textContent = `${savingsRate}% saved`;
+      savBadge.className = `badge ${savingsRate >= 0 ? "badge-emerald" : "badge-rose"}`;
+      $("kpiNetFoot").textContent = `Retained from ${fmtMoney(totalInc, { decimals: false })}`;
+    } else {
+      savBadge.textContent = "—";
+      savBadge.className = "badge badge-neutral";
+      $("kpiNetFoot").textContent = "Add income to see savings %";
+    }
 
     const byCat = {};
-    for (const e of monthItems) {
-      byCat[e.category] = (byCat[e.category] || 0) + Number(e.amount || 0);
-    }
+    for (const e of expItems) byCat[e.category] = (byCat[e.category] || 0) + Number(e.amount || 0);
     const topEntry = Object.entries(byCat).sort((a, b) => b[1] - a[1])[0];
-    if (topEntry && monthTotal > 0) {
+    if (topEntry && totalExp > 0) {
       const cat = getCat(topEntry[0]);
       $("kpiTopCat").textContent = `${cat.emoji} ${cat.name}`;
-      $("kpiTopPct").textContent = `${Math.round((topEntry[1] / monthTotal) * 100)}%`;
-      $("kpiTopFoot").textContent = `${fmtMoney(topEntry[1])} in ${fmtMonthLabel(state.filters.month)}`;
+      $("kpiTopPct").textContent = `${Math.round((topEntry[1] / totalExp) * 100)}%`;
+      $("kpiTopFoot").textContent = `${fmtMoney(topEntry[1])} of expenses`;
     } else {
-      $("kpiTopCat").textContent = "No data yet";
+      $("kpiTopCat").textContent = "No expenses yet";
       $("kpiTopPct").textContent = "—";
-      $("kpiTopFoot").textContent = "Log an expense to start";
+      $("kpiTopFoot").textContent = scopeLabel;
     }
   }
 
@@ -638,82 +845,70 @@
   function renderTrendChart() {
     const wrap = $("trendChartWrap");
     const days = state.filters.trendRange;
-    const byDay = {};
-    for (const e of state.expenses) {
-      byDay[e.date] = (byDay[e.date] || 0) + Number(e.amount || 0);
+    const source = state.filters.account === "All"
+      ? state.expenses
+      : state.expenses.filter((e) => e.account === state.filters.account);
+
+    const incByDay = {};
+    const expByDay = {};
+    for (const e of source) {
+      if (e.type === "income") incByDay[e.date] = (incByDay[e.date] || 0) + Number(e.amount || 0);
+      else expByDay[e.date] = (expByDay[e.date] || 0) + Number(e.amount || 0);
     }
+
     const series = [];
     for (let i = days - 1; i >= 0; i--) {
       const iso = offsetDateIso(i);
-      series.push({ date: iso, total: byDay[iso] || 0 });
+      series.push({ date: iso, inc: incByDay[iso] || 0, exp: expByDay[iso] || 0 });
     }
 
-    const dailyBudget = Number(state.settings.dailyBudget || 1500);
-    const maxVal = Math.max(dailyBudget * 1.15, ...series.map((s) => s.total), 100);
-
-    const W = 620;
-    const H = 210;
-    const padL = 8;
-    const padR = 8;
-    const padT = 18;
-    const padB = 28;
+    const maxVal = Math.max(...series.map((s) => Math.max(s.inc, s.exp)), Number(state.settings.dailyBudget || 1500), 100);
+    const W = 620, H = 210, padL = 8, padR = 8, padT = 16, padB = 28;
     const innerW = W - padL - padR;
     const innerH = H - padT - padB;
     const step = innerW / series.length;
-    const barW = Math.max(5, Math.min(28, step * 0.66));
-
-    const budgetY = padT + innerH * (1 - dailyBudget / maxVal);
+    const pairW = Math.max(6, Math.min(28, step * 0.72));
+    const singleW = Math.max(2.5, (pairW - 2) / 2);
 
     let barsSvg = "";
     series.forEach((pt, idx) => {
-      const x = padL + idx * step + (step - barW) / 2;
-      const h = pt.total > 0 ? Math.max(4, (pt.total / maxVal) * innerH) : 2;
-      const y = padT + innerH - h;
+      const baseX = padL + idx * step + (step - pairW) / 2;
       const isSelected = state.filters.date === pt.date;
-      const over = pt.total > dailyBudget;
-      const fill = pt.total === 0 ? "rgba(148,163,184,0.16)" : over ? "url(#gradOver)" : isSelected ? "#10b981" : "url(#gradBar)";
-      const opacity = state.filters.date && !isSelected ? 0.38 : 1;
+      const opacity = state.filters.date && !isSelected ? 0.35 : 1;
+
+      const hInc = pt.inc > 0 ? Math.max(4, (pt.inc / maxVal) * innerH) : 2;
+      const hExp = pt.exp > 0 ? Math.max(4, (pt.exp / maxVal) * innerH) : 2;
+      const yInc = padT + innerH - hInc;
+      const yExp = padT + innerH - hExp;
+
       const labelStep = days === 30 ? 5 : 2;
       const showLbl = idx % labelStep === 0 || idx === series.length - 1;
-      const shortLbl = pt.date.slice(8);
+
       barsSvg += `
-        <rect class="bar-rect" data-date="${pt.date}" data-total="${pt.total}"
-          x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}"
-          rx="4" fill="${fill}" opacity="${opacity}" />
-        ${showLbl ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="var(--text-dim)">${shortLbl}</text>` : ""}
+        <g class="bar-rect" data-date="${pt.date}" data-inc="${pt.inc}" data-exp="${pt.exp}" opacity="${opacity}">
+          <rect x="${baseX.toFixed(1)}" y="${yInc.toFixed(1)}" width="${singleW.toFixed(1)}" height="${hInc.toFixed(1)}"
+            rx="2.5" fill="${pt.inc > 0 ? "#10b981" : "rgba(148,163,184,0.14)"}" />
+          <rect x="${(baseX + singleW + 2).toFixed(1)}" y="${yExp.toFixed(1)}" width="${singleW.toFixed(1)}" height="${hExp.toFixed(1)}"
+            rx="2.5" fill="${pt.exp > 0 ? "#fb7185" : "rgba(148,163,184,0.14)"}" />
+          <rect x="${baseX.toFixed(1)}" y="${padT}" width="${pairW.toFixed(1)}" height="${innerH}" fill="transparent" />
+        </g>
+        ${showLbl ? `<text x="${(baseX + pairW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="var(--text-dim)">${pt.date.slice(8)}</text>` : ""}
       `;
     });
 
-    wrap.innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-        <defs>
-          <linearGradient id="gradBar" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#34d399"/>
-            <stop offset="100%" stop-color="#059669"/>
-          </linearGradient>
-          <linearGradient id="gradOver" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#fb7185"/>
-            <stop offset="100%" stop-color="#f59e0b"/>
-          </linearGradient>
-        </defs>
-        <line x1="${padL}" x2="${W - padR}" y1="${budgetY.toFixed(1)}" y2="${budgetY.toFixed(1)}"
-          stroke="rgba(129, 140, 248, 0.5)" stroke-dasharray="4 4" stroke-width="1.2" />
-        <text x="${W - padR}" y="${Math.max(10, budgetY - 5).toFixed(1)}" text-anchor="end" font-size="9.5" fill="#818cf8">
-          Budget ${escapeHtml(fmtMoney(dailyBudget, { decimals: false }))}
-        </text>
-        ${barsSvg}
-      </svg>
-    `;
-
-    wrap.querySelectorAll(".bar-rect").forEach((rect) => {
-      rect.addEventListener("mousemove", (ev) => {
-        const d = rect.dataset.date;
-        const tot = Number(rect.dataset.total || 0);
-        showTooltip(ev, `<strong>${escapeHtml(fmtDayLabel(d))}</strong><br/>${escapeHtml(fmtMoney(tot))}`);
+    wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${barsSvg}</svg>`;
+    wrap.querySelectorAll(".bar-rect").forEach((g) => {
+      g.addEventListener("mousemove", (ev) => {
+        showTooltip(
+          ev,
+          `<strong>${escapeHtml(fmtDayLabel(g.dataset.date))}</strong><br/>
+           <span style="color:#10b981">Income: +${escapeHtml(fmtMoney(Number(g.dataset.inc)))}</span><br/>
+           <span style="color:#fb7185">Expense: −${escapeHtml(fmtMoney(Number(g.dataset.exp)))}</span>`
+        );
       });
-      rect.addEventListener("mouseleave", hideTooltip);
-      rect.addEventListener("click", () => {
-        const d = rect.dataset.date;
+      g.addEventListener("mouseleave", hideTooltip);
+      g.addEventListener("click", () => {
+        const d = g.dataset.date;
         state.filters.date = state.filters.date === d ? "" : d;
         state.filters.month = d.slice(0, 7);
         $("monthFilter").value = state.filters.month;
@@ -723,10 +918,11 @@
   }
 
   function renderDonutChart() {
-    $("donutMonthLabel").textContent = fmtMonthLabel(state.filters.month);
     const wrap = $("donutChartWrap");
     const legend = $("donutLegend");
-    const items = getMonthExpenses();
+    const dtype = state.filters.donutType;
+    const items = getScopedItems().filter((e) => e.type === dtype);
+
     const totals = {};
     let grand = 0;
     for (const e of items) {
@@ -739,17 +935,15 @@
       wrap.innerHTML = `
         <svg viewBox="0 0 170 170" width="170" height="170">
           <circle cx="85" cy="85" r="64" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="20"/>
-          <text x="85" y="88" text-anchor="middle" font-size="13" font-weight="700" fill="var(--text-dim)">No data</text>
+          <text x="85" y="88" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--text-dim)">No ${dtype}</text>
         </svg>
       `;
-      legend.innerHTML = `<p class="muted">Your category breakdown will appear here as soon as you log an expense.</p>`;
+      legend.innerHTML = `<p class="muted">Log ${dtype === "income" ? "salary, interest, or dividends" : "an expense"} to see the breakdown.</p>`;
       return;
     }
 
-    const r = 64;
-    const c = 2 * Math.PI * r;
-    let offset = 0;
-    let arcs = "";
+    const r = 64, c = 2 * Math.PI * r;
+    let offset = 0, arcs = "";
     entries.forEach(([catName, amt]) => {
       const cat = getCat(catName);
       const frac = amt / grand;
@@ -769,8 +963,8 @@
     wrap.innerHTML = `
       <svg viewBox="0 0 170 170" width="170" height="170">
         ${arcs}
-        <text x="85" y="80" text-anchor="middle" font-size="10.5" fill="var(--text-dim)" font-weight="600">TOTAL</text>
-        <text x="85" y="99" text-anchor="middle" font-size="14" fill="var(--text)" font-weight="800" class="tabular">${escapeHtml(fmtMoney(grand, { decimals: false }))}</text>
+        <text x="85" y="80" text-anchor="middle" font-size="10" fill="var(--text-dim)" font-weight="600">${dtype === "income" ? "INCOME" : "EXPENSE"}</text>
+        <text x="85" y="99" text-anchor="middle" font-size="13.5" fill="var(--text)" font-weight="800" class="tabular">${escapeHtml(fmtMoney(grand, { decimals: false }))}</text>
       </svg>
     `;
 
@@ -814,7 +1008,10 @@
 
   function renderCategoryChips() {
     const row = $("categoryChips");
-    const names = ["All", ...CATEGORIES.map((c) => c.name)];
+    let pool = ALL_CATEGORIES;
+    if (state.filters.type === "income") pool = INCOME_CATEGORIES;
+    else if (state.filters.type === "expense") pool = EXPENSE_CATEGORIES;
+    const names = ["All", ...pool.map((c) => c.name)];
     row.innerHTML = names
       .map((name) => {
         const active = state.filters.category === name ? "active" : "";
@@ -831,11 +1028,14 @@
   }
 
   function renderLedger() {
-    const items = getFilteredExpenses();
-    const total = items.reduce((s, e) => s + Number(e.amount || 0), 0);
-    $("ledgerSummary").textContent = `${items.length} transaction${items.length === 1 ? "" : "s"} • ${fmtMoney(total)}`;
+    const items = getFilteredItems();
+    const inc = items.filter((e) => e.type === "income").reduce((s, e) => s + Number(e.amount || 0), 0);
+    const exp = items.filter((e) => e.type === "expense").reduce((s, e) => s + Number(e.amount || 0), 0);
 
-    const hasFilters = state.filters.category !== "All" || Boolean(state.filters.search) || Boolean(state.filters.date);
+    $("ledgerTitle").textContent = state.filters.account === "All" ? "Transactions (All Banks)" : `${state.filters.account} Sheet`;
+    $("ledgerSummary").textContent = `${items.length} transaction${items.length === 1 ? "" : "s"} • +${fmtMoney(inc, { decimals: false })} income • −${fmtMoney(exp, { decimals: false })} expense`;
+
+    const hasFilters = state.filters.category !== "All" || state.filters.type !== "all" || Boolean(state.filters.search) || Boolean(state.filters.date);
     $("clearFiltersBtn").classList.toggle("hidden", !hasFilters);
 
     const datePill = $("activeDatePill");
@@ -855,12 +1055,12 @@
       list.innerHTML = `
         <div class="empty-state">
           <div class="empty-emoji">${state.expenses.length === 0 ? "✨" : "🔍"}</div>
-          <h3>${state.expenses.length === 0 ? "Your expense flow starts here" : "No matching expenses"}</h3>
-          <p>${state.expenses.length === 0 ? 'Try typing "250 coffee upi" in the quick bar above, or preview with sample data.' : "Try clearing your search or category filter."}</p>
+          <h3>${state.expenses.length === 0 ? "Track income & expenses across all 3 banks" : "No matching transactions"}</h3>
+          <p>${state.expenses.length === 0 ? 'Try "65000 salary sbi", "420 interest hdfc", or "250 coffee janata upi" above.' : "Try clearing your search or bank/category filter."}</p>
           <div class="empty-actions">
             ${
               state.expenses.length === 0
-                ? `<button type="button" class="btn btn-primary btn-sm" id="emptyAddBtn">+ Add First Expense</button>
+                ? `<button type="button" class="btn btn-primary btn-sm" id="emptyAddBtn">+ Add First Entry</button>
                    <button type="button" class="btn btn-ghost btn-sm" id="emptySampleBtn">Load Sample Data</button>`
                 : `<button type="button" class="btn btn-ghost btn-sm" id="emptyResetBtn">Clear Filters</button>`
             }
@@ -873,7 +1073,6 @@
       return;
     }
 
-    // Group by date when sorting by date
     const shouldGroup = state.filters.sort.startsWith("date");
     if (!shouldGroup) {
       list.innerHTML = `<div class="day-group">${items.map(renderTxRow).join("")}</div>`;
@@ -885,12 +1084,14 @@
       }
       list.innerHTML = Array.from(groups.entries())
         .map(([date, rows]) => {
-          const daySum = rows.reduce((s, r) => s + Number(r.amount || 0), 0);
+          const dInc = rows.filter((r) => r.type === "income").reduce((s, r) => s + Number(r.amount || 0), 0);
+          const dExp = rows.filter((r) => r.type === "expense").reduce((s, r) => s + Number(r.amount || 0), 0);
+          const net = dInc - dExp;
           return `
             <div class="day-group">
               <div class="day-header">
                 <span>${escapeHtml(fmtDayLabel(date))}</span>
-                <span class="tabular">${escapeHtml(fmtMoney(daySum))}</span>
+                <span class="tabular">${escapeHtml(fmtMoney(net, { signed: true }))}</span>
               </div>
               ${rows.map(renderTxRow).join("")}
             </div>
@@ -899,25 +1100,22 @@
         .join("");
     }
 
-    list.querySelectorAll("[data-edit]").forEach((b) =>
-      b.addEventListener("click", () => openExpenseModal(b.dataset.edit))
-    );
-    list.querySelectorAll("[data-dup]").forEach((b) =>
-      b.addEventListener("click", () => duplicateExpense(b.dataset.dup))
-    );
-    list.querySelectorAll("[data-del]").forEach((b) =>
-      b.addEventListener("click", () => deleteExpense(b.dataset.del))
-    );
+    list.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openExpenseModal(b.dataset.edit)));
+    list.querySelectorAll("[data-dup]").forEach((b) => b.addEventListener("click", () => duplicateEntry(b.dataset.dup)));
+    list.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteEntry(b.dataset.del)));
   }
 
   function renderTxRow(e) {
     const cat = getCat(e.category);
+    const bank = getBank(e.account);
+    const isInc = e.type === "income";
     return `
       <div class="tx-row">
         <div class="tx-icon" style="background:${cat.color}22;color:${cat.color}">${escapeHtml(cat.emoji)}</div>
         <div class="tx-main">
           <div class="tx-title">${escapeHtml(e.title)}</div>
           <div class="tx-meta">
+            <span class="bank-pill" style="background:${bank.color}22;color:${bank.color}">${escapeHtml(bank.name)}</span>
             <span>${escapeHtml(e.category)}</span>
             <span>&middot;</span>
             <span>${escapeHtml(e.payment || "UPI")}</span>
@@ -925,7 +1123,7 @@
             ${e.notes ? `<span>&middot;</span><span>${escapeHtml(e.notes)}</span>` : ""}
           </div>
         </div>
-        <div class="tx-amount tabular">${escapeHtml(fmtMoney(e.amount))}</div>
+        <div class="tx-amount tabular ${isInc ? "income-text" : ""}">${isInc ? "+" : "−"}${escapeHtml(fmtMoney(e.amount))}</div>
         <div class="tx-actions">
           <button type="button" class="tx-btn" data-edit="${escapeHtml(e.id)}" title="Edit" aria-label="Edit">✎</button>
           <button type="button" class="tx-btn" data-dup="${escapeHtml(e.id)}" title="Duplicate" aria-label="Duplicate">⧉</button>
@@ -937,6 +1135,7 @@
 
   function renderAll() {
     renderTheme();
+    renderBankTabs();
     renderKpis();
     renderTrendChart();
     renderDonutChart();
@@ -947,65 +1146,83 @@
   /* Actions */
   function clearFilters() {
     state.filters.category = "All";
+    state.filters.type = "all";
     state.filters.search = "";
     state.filters.date = "";
     $("searchInput").value = "";
+    document.querySelectorAll("[data-type-filter]").forEach((b) => b.classList.toggle("active", b.dataset.typeFilter === "all"));
     renderAll();
   }
 
-  function openModal(id) {
-    $(id).classList.remove("hidden");
+  function openModal(id) { $(id).classList.remove("hidden"); }
+  function closeModal(id) { $(id).classList.add("hidden"); }
+
+  function populateModalCategories(type, selected = "") {
+    const list = type === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+    $("expCategory").innerHTML = list
+      .map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.emoji)} ${escapeHtml(c.name)}</option>`)
+      .join("");
+    if (selected && list.some((c) => c.name === selected)) $("expCategory").value = selected;
   }
 
-  function closeModal(id) {
-    $(id).classList.add("hidden");
+  function setModalType(type, preferredCategory = "") {
+    $("expType").value = type;
+    document.querySelectorAll("[data-modal-type]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.modalType === type);
+    });
+    populateModalCategories(type, preferredCategory);
+    $("saveExpenseBtn").textContent = $("expId").value
+      ? `Update ${type === "income" ? "Income" : "Expense"}`
+      : `Save ${type === "income" ? "Income" : "Expense"}`;
   }
 
   function openExpenseModal(editId = "") {
     const existing = editId ? state.expenses.find((e) => e.id === editId) : null;
-    $("expenseModalTitle").textContent = existing ? "Edit Expense" : "Add Expense";
-    $("saveExpenseBtn").textContent = existing ? "Update Expense" : "Save Expense";
+    $("expenseModalTitle").textContent = existing ? "Edit Transaction" : "Add Transaction";
     $("expId").value = existing ? existing.id : "";
     $("expAmount").value = existing ? existing.amount : "";
     $("expDate").value = existing ? existing.date : state.filters.date || todayIso();
+    $("expAccount").value = existing ? existing.account : (state.filters.account !== "All" ? state.filters.account : "SBI");
     $("expTitle").value = existing ? existing.title : "";
-    $("expCategory").value = existing ? existing.category : "Food & Dining";
     $("expPayment").value = existing ? existing.payment || "UPI" : "UPI";
     $("expNotes").value = existing ? existing.notes || "" : "";
+    setModalType(existing ? existing.type : "expense", existing ? existing.category : "");
     openModal("expenseModal");
     setTimeout(() => $("expAmount").focus(), 40);
   }
 
-  function addExpense(entry) {
-    const exp = {
+  function addEntry(entry) {
+    const tx = normalizeEntry({
       id: entry.id || uid(),
+      type: entry.type || "expense",
+      account: entry.account || (state.filters.account !== "All" ? state.filters.account : "SBI"),
       date: entry.date || todayIso(),
-      title: (entry.title || "Expense").trim(),
-      category: entry.category || "Other",
-      payment: entry.payment || "UPI",
-      amount: Math.round(Number(entry.amount) * 100) / 100,
+      title: (entry.title || "Entry").trim(),
+      category: entry.category || (entry.type === "income" ? "Other Income" : "Other"),
+      payment: entry.payment || (entry.type === "income" ? "Auto Credit" : "UPI"),
+      amount: entry.amount,
       currency: state.settings.currency,
       notes: (entry.notes || "").trim(),
       createdAt: entry.createdAt || new Date().toISOString(),
-    };
-    state.expenses.unshift(exp);
-    // Jump month view if user logged into a different month
-    if (state.filters.month && exp.date.slice(0, 7) !== state.filters.month) {
-      state.filters.month = exp.date.slice(0, 7);
+    });
+    state.expenses.unshift(tx);
+    if (state.filters.month && tx.date.slice(0, 7) !== state.filters.month) {
+      state.filters.month = tx.date.slice(0, 7);
       $("monthFilter").value = state.filters.month;
     }
     persistState();
     renderAll();
-    showToast(`Logged ${fmtMoney(exp.amount)} — ${exp.title}`);
+    const sign = tx.type === "income" ? "+" : "−";
+    showToast(`Logged ${sign}${fmtMoney(tx.amount)} in ${tx.account} — ${tx.title}`);
   }
 
-  function duplicateExpense(id) {
+  function duplicateEntry(id) {
     const found = state.expenses.find((e) => e.id === id);
     if (!found) return;
-    addExpense({ ...found, id: uid(), date: todayIso(), createdAt: new Date().toISOString() });
+    addEntry({ ...found, id: uid(), date: todayIso(), createdAt: new Date().toISOString() });
   }
 
-  function deleteExpense(id) {
+  function deleteEntry(id) {
     const idx = state.expenses.findIndex((e) => e.id === id);
     if (idx === -1) return;
     const [removed] = state.expenses.splice(idx, 1);
@@ -1024,53 +1241,46 @@
 
   function loadSampleData() {
     const samples = [
-      [0, "Blue Tokai Iced Latte", "Food & Dining", "UPI", 290, "Morning caffeine"],
-      [0, "Blinkit Fresh Produce", "Groceries", "UPI", 640, "Fruits & milk"],
-      [0, "Uber to Office", "Transport", "Credit Card", 320, ""],
-      [1, "Dinner at Indiranagar", "Food & Dining", "Credit Card", 1480, "With friends"],
-      [1, "Metro Top-up", "Transport", "UPI", 500, ""],
-      [2, "Spotify Duo", "Subscriptions", "Credit Card", 149, "Monthly plan"],
-      [2, "Pharmacy Essentials", "Health", "UPI", 415, ""],
-      [3, "Electricity Bill", "Bills & Utilities", "Net Banking", 2150, "Home"],
-      [4, "Movie Tickets — IMAX", "Entertainment", "Credit Card", 920, "Weekend show"],
-      [5, "Zepto Snacks", "Groceries", "UPI", 385, ""],
-      [6, "Running Shoes", "Shopping", "Credit Card", 3499, "Sale pickup"],
-      [7, "South Indian Breakfast", "Food & Dining", "UPI", 210, "Dosa & filter coffee"],
-      [9, "Broadband Wi-Fi", "Bills & Utilities", "Net Banking", 999, "Fiber 200Mbps"],
-      [10, "Petrol Refill", "Transport", "Credit Card", 1600, ""],
-      [12, "Weekend Homestay", "Travel", "Credit Card", 4200, "Deposit"],
+      [0, "income", "SBI", "Monthly Salary", "Salary", "NEFT / RTGS", 85000, "December payroll"],
+      [1, "income", "HDFC", "SB Interest Credit", "Bank Interest", "Auto Credit", 640, "Quarterly interest"],
+      [2, "income", "SBI", "Infosys Share Dividend", "Share Dividend", "Auto Credit", 2150, "Interim dividend"],
+      [3, "income", "Janata Sahakari", "FD Interest Payout", "Bank Interest", "Auto Credit", 1420, "Monthly FD interest"],
+      [0, "expense", "HDFC", "Blue Tokai Iced Latte", "Food & Dining", "UPI", 290, "Morning coffee"],
+      [0, "expense", "SBI", "Blinkit Groceries", "Groceries", "UPI", 780, "Fruits & milk"],
+      [1, "expense", "HDFC", "Uber to Office", "Transport", "Credit Card", 340, ""],
+      [1, "expense", "Janata Sahakari", "Electricity Bill", "Bills & Utilities", "Net Banking", 2150, "Home MSEB"],
+      [2, "expense", "HDFC", "Dinner at Indiranagar", "Food & Dining", "Credit Card", 1480, "With friends"],
+      [3, "expense", "SBI", "Spotify Duo", "Subscriptions", "Credit Card", 149, "Monthly plan"],
+      [4, "expense", "Janata Sahakari", "Pharmacy Essentials", "Health", "UPI", 415, ""],
+      [5, "expense", "SBI", "Petrol Refill", "Transport", "Credit Card", 1600, ""],
+      [6, "expense", "HDFC", "Running Shoes", "Shopping", "Credit Card", 3499, "Sale pickup"],
+      [8, "expense", "Janata Sahakari", "Broadband Wi-Fi", "Bills & Utilities", "Net Banking", 999, "Fiber plan"],
+      [10, "expense", "SBI", "Weekend Homestay", "Travel", "Credit Card", 4200, "Booking"],
     ];
-    for (const [daysAgo, title, category, payment, amount, notes] of samples) {
+    for (const [daysAgo, type, account, title, category, payment, amount, notes] of samples) {
       const date = offsetDateIso(daysAgo);
-      state.expenses.push({
-        id: uid(),
-        date,
-        title,
-        category,
-        payment,
-        amount,
-        currency: state.settings.currency,
-        notes,
-        createdAt: `${date}T10:00:00.000Z`,
-      });
+      state.expenses.push(
+        normalizeEntry({ id: uid(), type, account, date, title, category, payment, amount, notes, createdAt: `${date}T10:00:00.000Z` })
+      );
     }
     state.filters.month = todayIso().slice(0, 7);
     $("monthFilter").value = state.filters.month;
     persistState();
     renderAll();
     closeModal("settingsModal");
-    showToast("Loaded 15 sample expenses");
+    showToast("Loaded sample income & expenses across SBI, HDFC & Janata Sahakari");
   }
 
   /* Bind Events */
   function bindEvents() {
-    // Populate categories select
-    $("expCategory").innerHTML = CATEGORIES.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.emoji)} ${escapeHtml(c.name)}</option>`).join("");
-
-    // Current origin display
     $("currentOriginCode").textContent = window.location.origin;
     $("currentOriginCode").addEventListener("click", () => {
       navigator.clipboard?.writeText(window.location.origin).then(() => showToast("Origin URL copied!"));
+    });
+
+    // Modal type toggle
+    document.querySelectorAll("[data-modal-type]").forEach((btn) => {
+      btn.addEventListener("click", () => setModalType(btn.dataset.modalType));
     });
 
     // Quick add preview & submit
@@ -1083,12 +1293,13 @@
         return;
       }
       const cat = getCat(parsed.category);
+      const bank = getBank(parsed.account);
       preview.classList.remove("hidden");
       preview.innerHTML = `
-        <span class="badge badge-emerald tabular">${escapeHtml(fmtMoney(parsed.amount))}</span>
+        <span class="badge ${parsed.type === "income" ? "badge-emerald" : "badge-rose"} tabular">${parsed.type === "income" ? "+" : "−"}${escapeHtml(fmtMoney(parsed.amount))}</span>
+        <span class="bank-pill" style="background:${bank.color}22;color:${bank.color}">${escapeHtml(bank.name)}</span>
         <span class="badge badge-neutral">${escapeHtml(parsed.title)}</span>
         <span class="badge badge-indigo">${escapeHtml(cat.emoji)} ${escapeHtml(parsed.category)}</span>
-        <span class="badge badge-neutral">${escapeHtml(parsed.payment)}</span>
         <span class="badge badge-amber">${escapeHtml(fmtDayLabel(parsed.date))}</span>
       `;
     });
@@ -1097,10 +1308,10 @@
       e.preventDefault();
       const parsed = parseQuickText(quickInput.value);
       if (!parsed) {
-        showToast('Include an amount, e.g. "250 coffee upi"', { type: "err" });
+        showToast('Try "65000 salary sbi" or "250 coffee hdfc"', { type: "err" });
         return;
       }
-      addExpense(parsed);
+      addEntry(parsed);
       quickInput.value = "";
       preview.classList.add("hidden");
     });
@@ -1131,21 +1342,18 @@
       openModal("driveModal");
     });
 
-    // Close modals
-    document.querySelectorAll("[data-close]").forEach((btn) => {
-      btn.addEventListener("click", () => closeModal(btn.dataset.close));
-    });
+    document.querySelectorAll("[data-close]").forEach((btn) => btn.addEventListener("click", () => closeModal(btn.dataset.close)));
     document.querySelectorAll(".modal-backdrop").forEach((bd) => {
-      bd.addEventListener("click", (e) => {
-        if (e.target === bd) bd.classList.add("hidden");
-      });
+      bd.addEventListener("click", (e) => { if (e.target === bd) bd.classList.add("hidden"); });
     });
 
-    // Expense Form
+    // Transaction Form
     $("expenseForm").addEventListener("submit", (e) => {
       e.preventDefault();
       const id = $("expId").value;
       const payload = {
+        type: $("expType").value,
+        account: $("expAccount").value,
         amount: parseFloat($("expAmount").value),
         date: $("expDate").value,
         title: $("expTitle").value.trim(),
@@ -1160,13 +1368,13 @@
       if (id) {
         const idx = state.expenses.findIndex((x) => x.id === id);
         if (idx !== -1) {
-          state.expenses[idx] = { ...state.expenses[idx], ...payload };
+          state.expenses[idx] = normalizeEntry({ ...state.expenses[idx], ...payload });
           persistState();
           renderAll();
           showToast(`Updated ${payload.title}`);
         }
       } else {
-        addExpense(payload);
+        addEntry(payload);
       }
       closeModal("expenseModal");
     });
@@ -1185,12 +1393,12 @@
 
     $("loadSampleBtn").addEventListener("click", loadSampleData);
     $("clearAllBtn").addEventListener("click", () => {
-      if (!confirm("Delete ALL locally saved expenses? This cannot be undone (unless synced to Google Drive).")) return;
+      if (!confirm("Delete ALL locally saved income & expenses?")) return;
       state.expenses = [];
       persistState();
       renderAll();
       closeModal("settingsModal");
-      showToast("Cleared all expenses");
+      showToast("Cleared all data");
     });
 
     // Google Drive modal actions
@@ -1213,7 +1421,6 @@
         state.settings.driveFileName = ($("driveFileName").value || "Daily_Expenses.xlsx").trim();
         state.settings.driveFolderName = ($("driveFolderName").value || "SpendVibe Expenses").trim();
         persistState({ triggerSync: false });
-
         await drive.requestToken({ interactive: true });
         showToast("Connected to Google Drive!");
         await pushToDrive({ silent: false });
@@ -1263,21 +1470,40 @@
     });
     $("clearFiltersBtn").addEventListener("click", clearFilters);
 
-    // Trend segmented control
-    document.querySelectorAll(".seg-btn").forEach((btn) => {
+    document.querySelectorAll("[data-type-filter]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        document.querySelectorAll(".seg-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll("[data-type-filter]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.filters.type = btn.dataset.typeFilter;
+        state.filters.category = "All";
+        renderCategoryChips();
+        renderLedger();
+      });
+    });
+
+    document.querySelectorAll("[data-range]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-range]").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         state.filters.trendRange = Number(btn.dataset.range || 14);
         renderTrendChart();
       });
     });
 
-    // Keyboard shortcuts
+    document.querySelectorAll("[data-donut-type]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-donut-type]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.filters.donutType = btn.dataset.donutType;
+        state.filters.category = "All";
+        renderDonutChart();
+        renderCategoryChips();
+        renderLedger();
+      });
+    });
+
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        ["expenseModal", "driveModal", "settingsModal"].forEach(closeModal);
-      }
+      if (e.key === "Escape") ["expenseModal", "driveModal", "settingsModal"].forEach(closeModal);
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         quickInput.focus();

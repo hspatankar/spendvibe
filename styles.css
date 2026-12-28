@@ -714,15 +714,133 @@ textarea.input { resize: vertical; font-family: var(--font); }
   to { opacity: 1; transform: translateY(0); }
 }
 
+/* Bank Account Tabs */
+.bank-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+.bank-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 12px 15px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  backdrop-filter: blur(18px);
+  transition: all var(--transition);
+  text-align: left;
+}
+.bank-tab:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  transform: translateY(-1px);
+}
+.bank-tab.active {
+  border-color: var(--bank-color, var(--emerald));
+  box-shadow: 0 0 0 1px var(--bank-color, var(--emerald)), 0 12px 28px rgba(0, 0, 0, 0.25);
+  background: var(--surface-hover);
+}
+.bank-tab-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.bank-tab-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.bank-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bank-color, var(--emerald));
+  flex-shrink: 0;
+}
+.bank-tab-count {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+  font-weight: 600;
+}
+.bank-tab-net {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.bank-tab-sub {
+  font-size: 0.71rem;
+  color: var(--text-dim);
+}
+
+.income-text { color: var(--emerald) !important; }
+.expense-text { color: var(--rose) !important; }
+
+.bank-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+/* Modal Type Switch */
+.type-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+}
+.type-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  padding: 9px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.type-btn.active.expense {
+  background: var(--rose-soft);
+  color: var(--rose);
+  border-color: rgba(244, 63, 94, 0.35);
+}
+.type-btn.active.income {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
 /* Responsive */
 @media (max-width: 960px) {
   .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+  .bank-tabs { grid-template-columns: repeat(2, 1fr); }
   .charts-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   .app-shell { padding: 14px 12px 48px; }
   .hide-sm { display: none; }
   .kpi-grid { grid-template-columns: 1fr; }
+  .bank-tabs { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .bank-tab { padding: 10px 12px; }
   .form-row-2 { grid-template-columns: 1fr; }
   .donut-layout { grid-template-columns: 1fr; }
   .tx-row { grid-template-columns: 36px 1fr auto; }
