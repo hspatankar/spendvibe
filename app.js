@@ -721,11 +721,16 @@
     $("driveConnectBtn").textContent = connected ? "Reconnect Drive" : "Connect Google Drive";
 
     const openLink = $("openInDriveLink");
-    if (drive.webViewLink) {
-      openLink.href = drive.webViewLink;
+    const shareLink = drive.getShareableLink();
+    if (shareLink) {
+      openLink.href = shareLink;
       openLink.classList.remove("hidden");
     } else {
       openLink.classList.add("hidden");
+    }
+    const linkInput = $("driveFileLink");
+    if (linkInput && document.activeElement !== linkInput && shareLink && !linkInput.value) {
+      linkInput.value = shareLink;
     }
 
     const titleEl = $("driveBannerTitle");
@@ -783,7 +788,13 @@
           renderAll();
         }
       } catch (pullErr) {
-        if (pullErr?.code === "TOKEN_EXPIRED") throw pullErr;
+        if (
+          pullErr?.code === "TOKEN_EXPIRED" ||
+          pullErr?.code === "WRONG_FILE_TYPE" ||
+          pullErr?.code === "FILE_ACCESS_DENIED"
+        ) {
+          throw pullErr;
+        }
         // FILE_NOT_FOUND is expected the very first time we create the sheet
         if (pullErr?.code !== "FILE_NOT_FOUND" && pullOnly) throw pullErr;
       }
@@ -1696,6 +1707,7 @@
 
     $("driveStatusBtn").addEventListener("click", () => {
       $("driveClientId").value = drive.clientId;
+      $("driveFileLink").value = drive.getShareableLink();
       $("driveFileName").value = state.settings.driveFileName;
       $("driveFolderName").value = state.settings.driveFolderName;
       $("driveAutoSync").checked = Boolean(state.settings.autoSync);
@@ -1763,6 +1775,27 @@
     });
 
     // Google Drive modal actions
+    $("copyDriveLinkBtn").addEventListener("click", () => {
+      const link = drive.getShareableLink() || $("driveFileLink").value.trim();
+      if (!link) {
+        showToast("Connect Google Drive first to generate a file link", { type: "err" });
+        return;
+      }
+      navigator.clipboard?.writeText(link).then(
+        () => showToast("Drive file link copied — paste it on your other device!"),
+        () => showToast("Select and copy the link manually", { type: "err" })
+      );
+    });
+    $("driveFileLink").addEventListener("change", () => {
+      try {
+        const res = drive.setLinkedFile($("driveFileLink").value);
+        if (res.webViewLink) $("driveFileLink").value = res.webViewLink;
+        hydrateDriveStatus();
+        showToast(res.fileId ? "Linked Drive file updated" : "Link cleared (will create/find by name)");
+      } catch (err) {
+        showToast(err.message, { type: "err" });
+      }
+    });
     $("driveFileName").addEventListener("change", () => {
       state.settings.driveFileName = ($("driveFileName").value || "Daily_Expenses.xlsx").trim();
       persistState({ triggerSync: false });
@@ -1779,12 +1812,19 @@
     $("driveConnectBtn").addEventListener("click", async () => {
       try {
         drive.setClientId($("driveClientId").value);
+        const rawLink = $("driveFileLink").value.trim();
+        if (rawLink) {
+          const res = drive.setLinkedFile(rawLink);
+          $("driveFileLink").value = res.webViewLink;
+        }
         state.settings.driveFileName = ($("driveFileName").value || "Daily_Expenses.xlsx").trim();
         state.settings.driveFolderName = ($("driveFolderName").value || "SpendVibe Expenses").trim();
         persistState({ triggerSync: false });
         await drive.requestToken({ interactive: true });
         showToast("Connected to Google Drive!");
         await pushToDrive({ silent: false });
+        const link = drive.getShareableLink();
+        if (link) $("driveFileLink").value = link;
       } catch (err) {
         setDriveUiState("error", "Drive: Error");
         showToast(err.message || "Connection failed", { type: "err", timeout: 5200 });

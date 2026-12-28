@@ -14,6 +14,20 @@
     return String(val).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
   }
 
+  function extractDriveFileId(input) {
+    const raw = String(input || "").trim();
+    if (!raw) return "";
+    // Match /file/d/<id>, /spreadsheets/d/<id>, /d/<id>
+    const dMatch = raw.match(/\/d\/([a-zA-Z0-9_-]{15,})/);
+    if (dMatch) return dMatch[1];
+    // Match ?id=<id> or &id=<id>
+    const idMatch = raw.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
+    if (idMatch) return idMatch[1];
+    // Bare Google Drive file ID
+    if (/^[a-zA-Z0-9_-]{15,}$/.test(raw)) return raw;
+    return "";
+  }
+
   function loadCfg() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -94,6 +108,24 @@
       this.clientId = (clientId || "").trim();
       saveCfg({ clientId: this.clientId });
       this.tokenClient = null;
+    }
+
+    setLinkedFile(urlOrId) {
+      const id = extractDriveFileId(urlOrId);
+      const raw = String(urlOrId || "").trim();
+      if (raw && !id) {
+        throw new Error("Could not find a valid Google Drive file ID in that link.");
+      }
+      this.fileId = id;
+      this.webViewLink = id ? `https://drive.google.com/file/d/${id}/view` : "";
+      saveCfg({ fileId: this.fileId, webViewLink: this.webViewLink });
+      return { fileId: this.fileId, webViewLink: this.webViewLink };
+    }
+
+    getShareableLink() {
+      if (this.webViewLink) return this.webViewLink;
+      if (this.fileId) return `https://drive.google.com/file/d/${this.fileId}/view`;
+      return "";
     }
 
     disconnect() {
@@ -232,19 +264,32 @@
       return this.folderId;
     }
 
-    async findWorkbookFile(fileName, folderId) {
+    async findWorkbookFile(fileName, folderId, { strictId = false } = {}) {
       const cleanName = ensureXlsxExt(fileName);
       if (this.fileId) {
         try {
           const meta = await this.fetchJson(
-            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(this.fileId)}?fields=id,name,webViewLink,trashed`
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(this.fileId)}?fields=id,name,mimeType,webViewLink,trashed`
           );
           if (meta?.id && !meta.trashed) {
-            this.webViewLink = meta.webViewLink || this.webViewLink;
+            if (meta.mimeType === "application/vnd.google-apps.spreadsheet") {
+              const err = new Error("That link is a Google Sheet, not an .xlsx file. Paste the .xlsx file link copied from SpendVibe.");
+              err.code = "WRONG_FILE_TYPE";
+              throw err;
+            }
+            this.webViewLink = meta.webViewLink || `https://drive.google.com/file/d/${meta.id}/view`;
             saveCfg({ webViewLink: this.webViewLink });
             return meta;
           }
-        } catch {
+        } catch (err) {
+          if (err?.code === "TOKEN_EXPIRED" || err?.code === "WRONG_FILE_TYPE") throw err;
+          if (strictId) {
+            const accessErr = new Error(
+              "Cannot access that Drive file ID. Make sure you pasted the .xlsx link created by SpendVibe (or clear the link to create a new file)."
+            );
+            accessErr.code = "FILE_ACCESS_DENIED";
+            throw accessErr;
+          }
           this.fileId = "";
         }
       }
@@ -256,7 +301,7 @@
       if (list.files && list.files.length > 0) {
         const file = list.files[0];
         this.fileId = file.id;
-        this.webViewLink = file.webViewLink || "";
+        this.webViewLink = file.webViewLink || `https://drive.google.com/file/d/${file.id}/view`;
         saveCfg({ fileId: this.fileId, webViewLink: this.webViewLink });
         return file;
       }
@@ -266,8 +311,9 @@
     async uploadXlsx(blob, fileName, folderName) {
       const cleanName = ensureXlsxExt(fileName);
       const token = await this.requestToken({ interactive: false });
-      const folderId = await this.ensureFolder(folderName);
-      const existing = await this.findWorkbookFile(cleanName, folderId);
+      const hadPinnedId = Boolean(this.fileId);
+      const folderId = hadPinnedId ? "" : await this.ensureFolder(folderName);
+      const existing = await this.findWorkbookFile(cleanName, folderId, { strictId: hadPinnedId });
 
       if (existing?.id) {
         const res = await fetch(
@@ -348,8 +394,9 @@
 
     async downloadXlsx(fileName, folderName) {
       const token = await this.requestToken({ interactive: false });
-      const folderId = await this.ensureFolder(folderName);
-      const existing = await this.findWorkbookFile(fileName, folderId);
+      const hadPinnedId = Boolean(this.fileId);
+      const folderId = hadPinnedId ? "" : await this.ensureFolder(folderName);
+      const existing = await this.findWorkbookFile(fileName, folderId, { strictId: hadPinnedId });
       if (!existing?.id) {
         const err = new Error(`No file named "${ensureXlsxExt(fileName)}" found in Google Drive yet.`);
         err.code = "FILE_NOT_FOUND";
@@ -378,4 +425,5 @@
   }
 
   window.DriveSync = DriveSync;
+  window.extractDriveFileId = extractDriveFileId;
 })();

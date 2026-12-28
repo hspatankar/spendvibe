@@ -315,16 +315,27 @@
           <a id="openInDriveLink" class="btn btn-ghost btn-sm hidden" target="_blank" rel="noopener noreferrer">Open in Drive &nearr;</a>
         </div>
 
-        <div class="form-row-2">
-          <label class="field">
-            <span>Google Drive Workbook Name</span>
-            <input id="driveFileName" type="text" class="input" placeholder="Daily_Expenses.xlsx" />
-          </label>
-          <label class="field">
-            <span>Drive Folder Name</span>
-            <input id="driveFolderName" type="text" class="input" placeholder="SpendVibe Expenses" />
-          </label>
-        </div>
+        <label class="field">
+          <span>Google Drive File Link <span class="hint">(paste the same link on desktop &amp; mobile; leave blank to create a new file)</span></span>
+          <div class="link-input-row">
+            <input id="driveFileLink" type="text" class="input mono" placeholder="https://drive.google.com/file/d/.../view or File ID" />
+            <button type="button" id="copyDriveLinkBtn" class="btn btn-ghost btn-sm" title="Copy current Drive file link">Copy</button>
+          </div>
+        </label>
+
+        <details class="setup-guide" style="background:rgba(148,163,184,0.06);border-color:var(--border)">
+          <summary style="color:var(--text-muted)">New file options (only used when link is blank)</summary>
+          <div class="form-row-2" style="margin-top:10px">
+            <label class="field">
+              <span>New Workbook Name</span>
+              <input id="driveFileName" type="text" class="input" placeholder="Daily_Expenses.xlsx" />
+            </label>
+            <label class="field">
+              <span>Drive Folder Name</span>
+              <input id="driveFolderName" type="text" class="input" placeholder="SpendVibe Expenses" />
+            </label>
+          </div>
+        </details>
 
         <label class="field">
           <span>Google OAuth 2.0 Client ID <span class="hint">(stored locally in your browser)</span></span>
