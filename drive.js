@@ -1,13 +1,14 @@
 /**
  * Google Drive v3 OAuth 2.0 helper for syncing Daily_Expenses.xlsx.
  * Uses Google Identity Services (GIS) with the minimal `drive.file` scope.
- * Access tokens stay strictly in memory; only non-secret config is stored locally.
+ * Short-lived (~1 hr) access tokens are cached locally so reloads/mobile app switches stay connected.
  */
 (function () {
   const SCOPE = "https://www.googleapis.com/auth/drive.file";
   const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   const FOLDER_MIME = "application/vnd.google-apps.folder";
   const STORAGE_KEY = "spendvibe_drive_cfg_v1";
+  const TOKEN_KEY = "spendvibe_drive_tok_v1";
 
   function escapeQuery(val) {
     return String(val).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
@@ -28,17 +29,46 @@
     return next;
   }
 
+  function loadToken() {
+    try {
+      const raw = localStorage.getItem(TOKEN_KEY);
+      if (!raw) return { accessToken: "", tokenExpiry: 0 };
+      const parsed = JSON.parse(raw);
+      if (parsed?.accessToken && Date.now() < Number(parsed.tokenExpiry || 0) - 30_000) {
+        return { accessToken: parsed.accessToken, tokenExpiry: Number(parsed.tokenExpiry) };
+      }
+      localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      // ignore
+    }
+    return { accessToken: "", tokenExpiry: 0 };
+  }
+
+  function saveToken(accessToken, tokenExpiry) {
+    try {
+      if (accessToken && tokenExpiry) {
+        localStorage.setItem(TOKEN_KEY, JSON.stringify({ accessToken, tokenExpiry }));
+      } else {
+        localStorage.removeItem(TOKEN_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   class DriveSync {
     constructor() {
       const cfg = loadCfg();
+      const tok = loadToken();
       this.clientId = cfg.clientId || "";
       this.fileId = cfg.fileId || "";
       this.folderId = cfg.folderId || "";
       this.webViewLink = cfg.webViewLink || "";
       this.lastSyncedAt = cfg.lastSyncedAt || "";
       this.accountEmail = cfg.accountEmail || "";
-      this.accessToken = "";
-      this.tokenExpiry = 0;
+      this.hasGrantedOnce = Boolean(cfg.hasGrantedOnce || cfg.fileId);
+      this.accessToken = tok.accessToken;
+      this.tokenExpiry = tok.tokenExpiry;
       this.tokenClient = null;
     }
 
@@ -47,7 +77,17 @@
     }
 
     isConnected() {
-      return Boolean(this.accessToken && Date.now() < this.tokenExpiry - 30_000);
+      const valid = Boolean(this.accessToken && Date.now() < this.tokenExpiry - 30_000);
+      if (!valid && this.accessToken) {
+        this.clearToken();
+      }
+      return valid;
+    }
+
+    clearToken() {
+      this.accessToken = "";
+      this.tokenExpiry = 0;
+      saveToken("", 0);
     }
 
     setClientId(clientId) {
@@ -64,19 +104,20 @@
           // ignore revoke error
         }
       }
-      this.accessToken = "";
-      this.tokenExpiry = 0;
+      this.clearToken();
       this.fileId = "";
       this.folderId = "";
       this.webViewLink = "";
       this.accountEmail = "";
       this.lastSyncedAt = "";
+      this.hasGrantedOnce = false;
       saveCfg({
         fileId: "",
         folderId: "",
         webViewLink: "",
         accountEmail: "",
         lastSyncedAt: "",
+        hasGrantedOnce: false,
       });
     }
 
@@ -90,7 +131,7 @@
       }
 
       return new Promise((resolve, reject) => {
-        const client = window.google.accounts.oauth2.initTokenClient({
+        const opts = {
           client_id: this.clientId,
           scope: SCOPE,
           callback: (resp) => {
@@ -101,21 +142,29 @@
             this.accessToken = resp.access_token;
             const expiresIn = Number(resp.expires_in || 3600);
             this.tokenExpiry = Date.now() + expiresIn * 1000;
+            this.hasGrantedOnce = true;
+            saveToken(this.accessToken, this.tokenExpiry);
+            saveCfg({ hasGrantedOnce: true });
             this.fetchAccountInfo().catch(() => {});
             resolve(this.accessToken);
           },
           error_callback: (err) => {
             reject(new Error(err?.message || "Google sign-in popup was closed or blocked."));
           },
-        });
+        };
+        if (this.accountEmail) opts.hint = this.accountEmail;
+        const client = window.google.accounts.oauth2.initTokenClient(opts);
         this.tokenClient = client;
-        client.requestAccessToken({ prompt: interactive ? "consent" : "" });
+        // Skip forced consent on repeat reconnects so Google grants seamlessly in 1 tap.
+        client.requestAccessToken({ prompt: "" });
       });
     }
 
     async fetchJson(url, options = {}) {
       const token = await this.requestToken({ interactive: false }).catch(() => {
-        throw new Error("Google Drive session expired. Click 'Connect Google Drive' to reconnect.");
+        const err = new Error("Google Drive session expired. Tap Reconnect to continue syncing.");
+        err.code = "TOKEN_EXPIRED";
+        throw err;
       });
       const res = await fetch(url, {
         ...options,
@@ -124,6 +173,12 @@
           ...(options.headers || {}),
         },
       });
+      if (res.status === 401) {
+        this.clearToken();
+        const err = new Error("Google Drive session expired. Tap Reconnect to continue syncing.");
+        err.code = "TOKEN_EXPIRED";
+        throw err;
+      }
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
         let msg = `Drive API error (${res.status})`;
@@ -226,6 +281,12 @@
             body: blob,
           }
         );
+        if (res.status === 401) {
+          this.clearToken();
+          const err = new Error("Google Drive session expired. Tap Reconnect to continue syncing.");
+          err.code = "TOKEN_EXPIRED";
+          throw err;
+        }
         if (!res.ok) {
           throw new Error(`Failed to update Drive file (${res.status}).`);
         }
@@ -264,6 +325,12 @@
           body,
         }
       );
+      if (res.status === 401) {
+        this.clearToken();
+        const err = new Error("Google Drive session expired. Tap Reconnect to continue syncing.");
+        err.code = "TOKEN_EXPIRED";
+        throw err;
+      }
       if (!res.ok) {
         throw new Error(`Failed to create Drive file (${res.status}).`);
       }
@@ -290,6 +357,12 @@
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(existing.id)}?alt=media`,
         { headers: { Authorization: `Bearer ${token}` } }
       );
+      if (res.status === 401) {
+        this.clearToken();
+        const err = new Error("Google Drive session expired. Tap Reconnect to continue syncing.");
+        err.code = "TOKEN_EXPIRED";
+        throw err;
+      }
       if (!res.ok) {
         throw new Error(`Failed to download Drive file (${res.status}).`);
       }

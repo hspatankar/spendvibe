@@ -549,7 +549,8 @@
     if (mode === "synced") {
       titleEl.textContent = drive.accountEmail ? `Synced with ${drive.accountEmail}` : "Connected to Google Drive";
       const when = drive.lastSyncedAt ? new Date(drive.lastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "just now";
-      metaEl.textContent = `${state.settings.driveFolderName} / ${state.settings.driveFileName} • Last synced ${when}`;
+      const minsLeft = Math.max(0, Math.round((drive.tokenExpiry - Date.now()) / 60000));
+      metaEl.textContent = `${state.settings.driveFolderName} / ${state.settings.driveFileName} • Synced ${when} • Session ~${minsLeft}m left`;
     } else if (mode === "syncing") {
       titleEl.textContent = "Syncing 4-sheet workbook to Google Drive…";
       metaEl.textContent = `Uploading ${state.settings.driveFileName}`;
@@ -557,8 +558,8 @@
       titleEl.textContent = "Google Drive sync needs attention";
       metaEl.textContent = "Check your connection or click Reconnect Drive.";
     } else if (drive.isConfigured() && drive.lastSyncedAt) {
-      titleEl.textContent = "Reconnect to resume auto-sync";
-      metaEl.textContent = `Last synced ${new Date(drive.lastSyncedAt).toLocaleString()}`;
+      titleEl.textContent = "Session expired (~1 hr Google limit) — tap Reconnect";
+      metaEl.textContent = `Last synced ${new Date(drive.lastSyncedAt).toLocaleString()} • 1-tap reconnect keeps your sheet linked`;
     } else {
       titleEl.textContent = "Not connected to Google Drive";
       metaEl.textContent = "Transactions are safely saved locally. Connect Google Drive to auto-sync your .xlsx workbook.";
@@ -571,6 +572,16 @@
     else setDriveUiState("disconnected", "Drive: Setup");
   }
 
+  async function quickReconnectAndPush() {
+    try {
+      await drive.requestToken({ interactive: true });
+      await pushToDrive({ silent: false });
+    } catch (err) {
+      setDriveUiState("pending", "Drive: Reconnect");
+      showToast(err.message || "Could not reconnect Drive", { type: "err", timeout: 4500 });
+    }
+  }
+
   async function pushToDrive({ silent = false } = {}) {
     try {
       setDriveUiState("syncing", "Drive: Syncing…");
@@ -579,6 +590,16 @@
       setDriveUiState("synced", "Drive: Synced");
       if (!silent) showToast(`Synced ${state.settings.driveFileName} (4 sheets) to Google Drive`);
     } catch (err) {
+      if (err?.code === "TOKEN_EXPIRED") {
+        setDriveUiState("pending", "Drive: Reconnect");
+        showToast("Drive session expired (~1 hr limit)", {
+          type: "ok",
+          actionLabel: "Reconnect",
+          timeout: 6500,
+          onAction: quickReconnectAndPush,
+        });
+        return;
+      }
       setDriveUiState("error", "Drive: Error");
       showToast(err.message || "Google Drive sync failed", { type: "err", timeout: 5200 });
     }
@@ -591,6 +612,16 @@
       await importXlsxBuffer(buf, "Google Drive");
       setDriveUiState("synced", "Drive: Synced");
     } catch (err) {
+      if (err?.code === "TOKEN_EXPIRED") {
+        setDriveUiState("pending", "Drive: Reconnect");
+        showToast("Drive session expired (~1 hr limit)", {
+          type: "ok",
+          actionLabel: "Reconnect",
+          timeout: 6500,
+          onAction: quickReconnectAndPush,
+        });
+        return;
+      }
       setDriveUiState("error", "Drive: Error");
       showToast(err.message || "Could not pull from Drive", { type: "err", timeout: 5200 });
     }
