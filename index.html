@@ -201,13 +201,14 @@
           <p class="card-sub" id="ledgerSummary">0 transactions</p>
         </div>
 
-        <div class="ledger-controls">
+          <div class="ledger-controls">
           <div class="segmented" role="group" aria-label="Filter by type">
             <button type="button" class="seg-btn active" data-type-filter="all">All</button>
             <button type="button" class="seg-btn" data-type-filter="expense">Expense</button>
             <button type="button" class="seg-btn" data-type-filter="income">Income</button>
           </div>
           <input id="monthFilter" type="month" class="input input-sm" aria-label="Filter month" />
+          <button type="button" id="allMonthsBtn" class="btn btn-ghost btn-sm" title="Show transactions across all months">All Months</button>
           <input id="searchInput" type="search" class="input input-sm" placeholder="Search title, note..." aria-label="Search transactions" />
           <select id="sortSelect" class="input input-sm" aria-label="Sort transactions">
             <option value="date-desc">Newest first</option>
@@ -365,6 +366,8 @@
           <button type="button" id="driveDisconnectBtn" class="btn btn-danger-ghost hidden">Disconnect</button>
         </div>
 
+        <div id="driveDiagBox" class="drive-diag muted hidden"></div>
+
         <div class="divider"></div>
 
         <div class="local-drive-box">
@@ -491,7 +494,7 @@
   <!-- Toast Container -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
-  <script src="drive.js"></script>
-  <script src="app.js"></script>
+  <script src="drive.js" defer></script>
+  <script src="app.js" defer></script>
 </body>
 </html>

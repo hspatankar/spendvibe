@@ -82,6 +82,7 @@
     syncTimer: null,
     syncInFlight: false,
     lastAutoPullAt: 0,
+    lastDiag: "",
     serverOnline: false,
   };
 
@@ -577,6 +578,27 @@
     return todayIso();
   }
 
+  async function waitForXlsx(timeoutMs = 6000) {
+    if (window.XLSX) return window.XLSX;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 120));
+      if (window.XLSX) return window.XLSX;
+    }
+    throw new Error("Spreadsheet library (SheetJS) did not load. Check your internet connection and hard-refresh.");
+  }
+
+  function findHeaderRowIndex(aoa) {
+    const limit = Math.min(aoa.length, 10);
+    for (let r = 0; r < limit; r++) {
+      const cells = (aoa[r] || []).map((v) => String(v ?? "").trim().toLowerCase());
+      const hasDate = cells.some((c) => c === "date" || c === "day" || c === "transaction date");
+      const hasMoney = cells.some((c) => ["income", "expense", "amount", "debit", "credit", "cost", "price"].includes(c));
+      if (hasDate && hasMoney) return r;
+    }
+    return 0;
+  }
+
   function parseXlsxBufferClientSide(buffer) {
     if (!window.XLSX) {
       throw new Error("Spreadsheet library did not load. Check your internet connection and reload.");
@@ -587,19 +609,25 @@
     const openingBalances = {};
     const obName = wb.SheetNames.find((n) => n.trim().toLowerCase() === "opening balances");
     if (obName) {
-      const obRows = XLSX.utils.sheet_to_json(wb.Sheets[obName], { defval: "" });
-      obRows.forEach((row) => {
-        const norm = {};
-        for (const [k, v] of Object.entries(row)) norm[String(k).trim().toLowerCase()] = v;
-        const m = String(norm["month"] || "").trim().slice(0, 7);
-        if (/^\d{4}-\d{2}$/.test(m)) {
-          openingBalances[m] = {
-            SBI: Math.round(parseMoneyValue(norm["sbi"]) * 100) / 100,
-            HDFC: Math.round(parseMoneyValue(norm["hdfc"]) * 100) / 100,
-            "Janata Sahakari": Math.round(parseMoneyValue(norm["janata sahakari"]) * 100) / 100,
-          };
+      const obAoa = XLSX.utils.sheet_to_json(wb.Sheets[obName], { header: 1, defval: "" });
+      if (obAoa.length >= 2) {
+        const hdr = obAoa[0].map((v) => String(v ?? "").trim().toLowerCase());
+        const idxM = hdr.indexOf("month") >= 0 ? hdr.indexOf("month") : 0;
+        const idxS = hdr.indexOf("sbi") >= 0 ? hdr.indexOf("sbi") : 1;
+        const idxH = hdr.indexOf("hdfc") >= 0 ? hdr.indexOf("hdfc") : 2;
+        const idxJ = hdr.findIndex((h) => h.includes("janata") || h.includes("sahakari"));
+        for (let i = 1; i < obAoa.length; i++) {
+          const r = obAoa[i] || [];
+          const m = String(r[idxM] ?? "").trim().slice(0, 7);
+          if (/^\d{4}-\d{2}$/.test(m)) {
+            openingBalances[m] = {
+              SBI: Math.round(parseMoneyValue(r[idxS]) * 100) / 100,
+              HDFC: Math.round(parseMoneyValue(r[idxH]) * 100) / 100,
+              "Janata Sahakari": Math.round(parseMoneyValue(r[idxJ >= 0 ? idxJ : 3]) * 100) / 100,
+            };
+          }
         }
-      });
+      }
     }
 
     const bankLower = new Set(["sbi", "hdfc", "janata sahakari"]);
@@ -609,25 +637,40 @@
       : wb.SheetNames.filter((n) => !n.toLowerCase().includes("summary") && n.trim().toLowerCase() !== "opening balances");
 
     const parsed = [];
+    const sheetStats = [];
     for (const sheetName of targetNames) {
       const ws = wb.Sheets[sheetName];
-      const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
+      const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+      if (!aoa.length) {
+        sheetStats.push(`${sheetName}:0`);
+        continue;
+      }
+      const hdrIdx = findHeaderRowIndex(aoa);
+      const headers = (aoa[hdrIdx] || []).map((v) => String(v ?? "").trim().toLowerCase());
       const defaultAcc = normalizeAccount(sheetName);
-      rows.forEach((row, idx) => {
-        const norm = {};
-        for (const [k, v] of Object.entries(row)) norm[String(k).trim().toLowerCase()] = v;
-        const rawDate = norm["date"] ?? norm["day"] ?? "";
-        if (String(rawDate).trim().toUpperCase() === "TOTAL") return;
-        if (String(norm["type"] || "").trim().toLowerCase() === "opening") return;
+      let sheetCount = 0;
 
-        const hasSplit = "income" in norm || "expense" in norm;
+      for (let i = hdrIdx + 1; i < aoa.length; i++) {
+        const arr = aoa[i] || [];
+        const norm = {};
+        headers.forEach((h, cIdx) => {
+          if (h) norm[h] = arr[cIdx] ?? "";
+        });
+
+        const rawDate = norm["date"] ?? norm["day"] ?? norm["transaction date"] ?? "";
+        const firstCell = String(arr[0] ?? "").trim().toUpperCase();
+        if (String(rawDate).trim().toUpperCase() === "TOTAL" || firstCell === "TOTAL") continue;
+        const typeStr = String(norm["type"] ?? norm["txn type"] ?? "").trim().toLowerCase();
+        if (typeStr === "opening" || typeStr === "opening balance") continue;
+
+        const hasSplit = "income" in norm || "expense" in norm || "credit" in norm || "debit" in norm;
         let type = "expense";
         let amount = 0;
         const categoryRaw = String(norm["category"] ?? "").trim();
 
         if (hasSplit) {
-          const inc = parseMoneyValue(norm["income"]);
-          const exp = parseMoneyValue(norm["expense"]);
+          const inc = parseMoneyValue(norm["income"] ?? norm["credit"]);
+          const exp = parseMoneyValue(norm["expense"] ?? norm["debit"]);
           if (inc > 0 && exp <= 0) {
             type = "income";
             amount = inc;
@@ -635,34 +678,40 @@
             type = "expense";
             amount = exp;
           } else {
-            return;
+            continue;
           }
         } else {
-          amount = parseMoneyValue(norm["amount"] ?? norm["cost"] ?? norm["price"]);
-          if (amount <= 0) return;
-          type = normalizeType(norm["type"], categoryRaw);
+          amount = parseMoneyValue(norm["amount"] ?? norm["cost"] ?? norm["price"] ?? norm["value"]);
+          if (amount <= 0) continue;
+          type = normalizeType(typeStr, categoryRaw);
         }
 
         const dateIso = parseFlexDate(rawDate);
         const category = categoryRaw || (type === "income" ? "Other Income" : "Other");
-        const title = String(norm["title"] ?? norm["description"] ?? norm["item"] ?? "").trim();
+        const title = String(norm["title"] ?? norm["description"] ?? norm["item"] ?? norm["particulars"] ?? "").trim();
         const account = normalizeAccount(norm["account"] || norm["bank"] || defaultAcc);
         parsed.push({
-          id: String(norm["id"] || `imp-${account.slice(0, 3).toLowerCase()}-${dateIso}-${idx + 2}-${Math.round(amount * 100)}`),
+          id: String(norm["id"] || `imp-${account.slice(0, 3).toLowerCase()}-${dateIso}-${i + 1}-${Math.round(amount * 100)}`),
           type,
           account,
           date: dateIso,
           title: title || category,
           category,
-          payment: String(norm["payment method"] ?? norm["payment"] ?? (type === "income" ? "NEFT / RTGS" : "UPI")).trim() || "UPI",
+          payment: String(norm["payment method"] ?? norm["payment"] ?? norm["mode"] ?? (type === "income" ? "NEFT / RTGS" : "UPI")).trim() || "UPI",
           amount: Math.round(amount * 100) / 100,
           currency: String(norm["currency"] || state.settings.currency).trim() || "INR",
-          notes: String(norm["notes"] ?? norm["note"] ?? "").trim(),
+          notes: String(norm["notes"] ?? norm["note"] ?? norm["remarks"] ?? "").trim(),
           createdAt: `${dateIso}T12:00:00.000Z`,
         });
-      });
+        sheetCount += 1;
+      }
+      sheetStats.push(`${sheetName}:${sheetCount}`);
     }
-    return { expenses: parsed, openingBalances };
+    return {
+      expenses: parsed,
+      openingBalances,
+      diag: `Tabs: [${wb.SheetNames.join(", ")}] | Parsed: ${parsed.length} (${sheetStats.join(", ")}) | OB months: ${Object.keys(openingBalances).length}`,
+    };
   }
 
   async function buildXlsxBlob() {
@@ -706,6 +755,7 @@
   async function parseIncomingBuffer(buffer) {
     let incoming = [];
     let incomingOb = {};
+    let diag = "";
     if (state.serverOnline) {
       const res = await fetch("/api/import-xlsx", {
         method: "POST",
@@ -716,12 +766,15 @@
       if (!res.ok) throw new Error(data.error || "Import failed");
       incoming = (Array.isArray(data.expenses) ? data.expenses : []).map(normalizeEntry);
       incomingOb = normalizeOpeningBalances(data.openingBalances);
+      diag = `Server parsed ${incoming.length} rows | OB months: ${Object.keys(incomingOb).length}`;
     } else {
+      await waitForXlsx();
       const parsed = parseXlsxBufferClientSide(buffer);
       incoming = parsed.expenses.map(normalizeEntry);
       incomingOb = normalizeOpeningBalances(parsed.openingBalances);
+      diag = parsed.diag || "";
     }
-    return { incoming, incomingOb };
+    return { incoming, incomingOb, diag };
   }
 
   function mergeRemoteData(incoming, incomingOb, { respectDeletes = true, preferRemote = false } = {}) {
@@ -819,6 +872,15 @@
 
     const titleEl = $("driveBannerTitle");
     const metaEl = $("driveBannerMeta");
+    const diagEl = $("driveDiagBox");
+    if (diagEl) {
+      if (state.lastDiag) {
+        diagEl.textContent = state.lastDiag;
+        diagEl.classList.remove("hidden");
+      } else {
+        diagEl.classList.add("hidden");
+      }
+    }
     if (mode === "synced") {
       titleEl.textContent = drive.accountEmail ? `Synced with ${drive.accountEmail}` : "Connected to Google Drive";
       const when = drive.lastSyncedAt ? new Date(drive.lastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "just now";
@@ -876,7 +938,8 @@
       let mergedChanges = 0;
       try {
         const buf = await drive.downloadXlsx(state.settings.driveFileName, state.settings.driveFolderName);
-        const { incoming, incomingOb } = await parseIncomingBuffer(buf);
+        const { incoming, incomingOb, diag } = await parseIncomingBuffer(buf);
+        state.lastDiag = `Last pull (${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}): ${diag}`;
         mergedChanges = mergeRemoteData(incoming, incomingOb, {
           respectDeletes: true,
           preferRemote: pullOnly,
@@ -892,6 +955,7 @@
         persistState({ triggerSync: false, skipLocalData: pullOnly });
         renderAll();
       } catch (pullErr) {
+        state.lastDiag = `Pull error: ${pullErr?.message || pullErr}`;
         if (
           pullErr?.code === "TOKEN_EXPIRED" ||
           pullErr?.code === "WRONG_FILE_TYPE" ||
@@ -904,6 +968,7 @@
       }
 
       if (!pullOnly) {
+        if (!state.serverOnline) await waitForXlsx();
         const blob = await buildXlsxBlob();
         await drive.uploadXlsx(blob, state.settings.driveFileName, state.settings.driveFolderName);
         state.deletedIds = [];
@@ -934,33 +999,16 @@
         });
         return;
       }
+      state.lastDiag = `Sync error: ${err?.message || err}`;
       setDriveUiState("error", "Drive: Error");
-      if (!silent) showToast(err.message || "Google Drive sync failed", { type: "err", timeout: 5200 });
+      showToast(err.message || "Google Drive sync failed", { type: "err", timeout: 5200 });
     } finally {
       state.syncInFlight = false;
     }
   }
 
   async function pullFromDrive() {
-    try {
-      setDriveUiState("syncing", "Drive: Pulling…");
-      const buf = await drive.downloadXlsx(state.settings.driveFileName, state.settings.driveFolderName);
-      await importXlsxBuffer(buf, "Google Drive");
-      setDriveUiState("synced", "Drive: Synced");
-    } catch (err) {
-      if (err?.code === "TOKEN_EXPIRED") {
-        setDriveUiState("pending", "Drive: Reconnect");
-        showToast("Drive session expired (~1 hr limit)", {
-          type: "ok",
-          actionLabel: "Reconnect",
-          timeout: 6500,
-          onAction: quickReconnectAndPush,
-        });
-        return;
-      }
-      setDriveUiState("error", "Drive: Error");
-      showToast(err.message || "Could not pull from Drive", { type: "err", timeout: 5200 });
-    }
+    await pushToDrive({ silent: false, pullOnly: true });
   }
 
   /* Quick Add Smart Parser (Expense + Income + Bank detection!) */
@@ -1467,8 +1515,11 @@
 
     const list = $("ledgerList");
     if (items.length === 0) {
+      const accountScope = state.filters.account === "All"
+        ? state.expenses
+        : state.expenses.filter((e) => e.account === state.filters.account);
       const otherMonthCount = state.filters.month
-        ? state.expenses.filter((e) => !(e.date || "").startsWith(state.filters.month)).length
+        ? accountScope.filter((e) => !(e.date || "").startsWith(state.filters.month)).length
         : 0;
       const needsReconnect = state.expenses.length === 0 && !drive.isConnected() && drive.isConfigured() && Boolean(drive.fileId);
       list.innerHTML = `
@@ -2017,6 +2068,12 @@
     $("monthFilter").addEventListener("change", (e) => {
       state.filters.month = e.target.value;
       state.filters.date = "";
+      renderAll();
+    });
+    $("allMonthsBtn")?.addEventListener("click", () => {
+      state.filters.month = "";
+      state.filters.date = "";
+      $("monthFilter").value = "";
       renderAll();
     });
     $("searchInput").addEventListener("input", (e) => {
