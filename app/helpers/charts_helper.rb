@@ -71,7 +71,7 @@ module ChartsHelper
     slices = rows.map do |item|
       len = [ 0.0, (item[:amount] / total) * circ ].max
       dash_gap = rows.size > 1 ? [ 2.5, len * 0.15 ].min : 0.0
-      color = SpendVibeConstants.color_for_category(item[:category], type)
+      color = item[:color].presence || SpendVibeConstants.color_for_category(item[:category], type)
       tip = "#{item[:category]}: #{SpendVibeConstants.format_inr(item[:amount])} (#{(item[:share] * 100).round(1)}%)"
       svg = %(<circle cx="85" cy="85" r="#{r}" fill="none" stroke="#{color}" stroke-width="20" stroke-dasharray="#{[ 0.0, len - dash_gap ].max.round(2)} #{circ.round(2)}" stroke-dashoffset="#{(-offset).round(2)}" transform="rotate(-90 85 85)"><title>#{ERB::Util.html_escape(tip)}</title></circle>)
       offset += len
@@ -79,7 +79,7 @@ module ChartsHelper
     end.join
 
     legend = rows.map do |item|
-      color = SpendVibeConstants.color_for_category(item[:category], type)
+      color = item[:color].presence || SpendVibeConstants.color_for_category(item[:category], type)
       <<~HTML
         <div class="donut-row">
           <div class="donut-row-left">

@@ -3,109 +3,151 @@
 class DashboardController < ApplicationController
   def index
     @ds = current_drive_session
-    return render(:welcome) if @ds.mode == "welcome"
+    @bank_accounts = BankAccount.active.includes(:bank).to_a
+    @income_types = IncomeType.active.to_a
+    @expense_types = ExpenseType.active.to_a
+    @payment_modes = PaymentMode.active.to_a
 
-    data = workbook_store.load
-    @opening_balances = data[:opening_balances]
-    @all_transactions = data[:transactions]
-    @warnings = data[:warnings] || []
-    @conflict = params[:conflict] == "1"
+    @active_account_id = params[:account_id].presence
+    @active_account = @active_account_id && @active_account_id != "all" ? @bank_accounts.find { |a| a.id.to_s == @active_account_id.to_s } : nil
+    @active_account_id = @active_account ? @active_account.id.to_s : "all"
 
-    @active_bank = if params[:bank].present? && SpendVibeConstants::BANK_NAMES.include?(params[:bank])
-      params[:bank]
-    else
-      "ALL"
-    end
-
-    @selected_month = resolve_month(params[:month], @all_transactions)
-    @donut_type = params[:donut] == "Income" ? "Income" : "Expense"
+    @selected_month = resolve_month(params[:month])
+    @donut_type = params[:donut] == "income" ? "income" : "expense"
     @search = params[:q].to_s.strip
-    @type_filter = %w[Income Expense].include?(params[:type]) ? params[:type] : "all"
-    @category_filter = params[:category].presence || "all"
+    @type_filter = %w[income expense].include?(params[:type]) ? params[:type] : "all"
+    @category_filter = params[:category].to_s.strip.presence || "all"
 
-    @bank_totals = SpendVibeConstants.compute_bank_totals(@all_transactions, @opening_balances)
-    @running_balances = WorkbookStore.compute_running_balances(@all_transactions, @opening_balances)
+    # Compute account summaries & chronological running balances from PostgreSQL
+    all_txs = Transaction.includes(:bank_account, :income_type, :expense_type, :payment_mode).chronological.to_a
+    @account_totals = {}
+    @running_balances = {}
 
-    @scoped_transactions = @all_transactions.select do |tx|
-      @active_bank == "ALL" || tx[:bank] == @active_bank
+    txs_by_acct = all_txs.group_by(&:bank_account_id)
+    @bank_accounts.each do |acct|
+      acct_txs = txs_by_acct[acct.id] || []
+      bal = acct.opening_balance.to_d
+      inc = 0.to_d
+      exp = 0.to_d
+      acct_txs.each do |tx|
+        amt = tx.amount.to_d
+        if tx.income?
+          inc += amt
+          bal += amt
+        else
+          exp += amt
+          bal -= amt
+        end
+        @running_balances[tx.id] = bal
+      end
+      @account_totals[acct.id] = {
+        opening: acct.opening_balance.to_d,
+        income: inc,
+        expense: exp,
+        net: inc - exp,
+        closing: bal,
+        count: acct_txs.size
+      }
     end
 
-    @period_transactions = @scoped_transactions.select do |tx|
-      @selected_month == "all" || tx[:date].to_s.start_with?(@selected_month)
+    scoped_txs = @active_account ? (txs_by_acct[@active_account.id] || []) : all_txs
+    @period_txs = if @selected_month == "all"
+      scoped_txs
+    else
+      scoped_txs.select { |t| t.tx_date.strftime("%Y-%m") == @selected_month }
     end
 
-    @period_income = SpendVibeConstants.round_money(@period_transactions.sum { |t| t[:type] == "Income" ? t[:amount].to_f : 0.0 })
-    @period_expense = SpendVibeConstants.round_money(@period_transactions.sum { |t| t[:type] == "Expense" ? t[:amount].to_f : 0.0 })
-    @period_net = SpendVibeConstants.round_money(@period_income - @period_expense)
+    @period_income = @period_txs.sum { |t| t.income? ? t.amount.to_d : 0.to_d }
+    @period_expense = @period_txs.sum { |t| t.expense? ? t.amount.to_d : 0.to_d }
+    @period_net = @period_income - @period_expense
     @savings_rate = @period_income > 0 ? ((@period_net / @period_income) * 100).round : nil
 
-    if @active_bank == "ALL"
-      @kpi_opening = SpendVibeConstants.round_money(SpendVibeConstants::BANK_NAMES.sum { |b| @bank_totals[b][:opening] })
-      @kpi_closing = SpendVibeConstants.round_money(SpendVibeConstants::BANK_NAMES.sum { |b| @bank_totals[b][:closing] })
+    if @active_account
+      @kpi_opening = @account_totals[@active_account.id][:opening]
+      @kpi_closing = @account_totals[@active_account.id][:closing]
     else
-      @kpi_opening = @bank_totals[@active_bank][:opening]
-      @kpi_closing = @bank_totals[@active_bank][:closing]
+      @kpi_opening = @bank_accounts.sum { |a| @account_totals[a.id][:opening] }
+      @kpi_closing = @bank_accounts.sum { |a| @account_totals[a.id][:closing] }
     end
 
-    @monthly_stats = SpendVibeConstants.build_monthly_stats(@scoped_transactions)
-    @donut_stats = SpendVibeConstants.build_category_stats(@period_transactions, @donut_type)
-    @available_categories = @scoped_transactions.map { |t| t[:category] }.compact.uniq.sort
+    @monthly_stats = build_monthly_stats(scoped_txs)
+    @donut_stats = build_category_stats(@period_txs, @donut_type)
+    @available_categories = scoped_txs.map(&:category_name).uniq.sort
 
-    @filtered_transactions = @period_transactions.select do |tx|
-      next false if @type_filter != "all" && tx[:type] != @type_filter
-      next false if @category_filter != "all" && tx[:category] != @category_filter
+    # Budget progress for expense types with monthly_budget configured
+    @budget_rows = build_budget_rows(@period_txs)
+
+    @filtered_txs = @period_txs.select do |tx|
+      next false if @type_filter != "all" && tx.tx_type != @type_filter
+      next false if @category_filter != "all" && tx.category_name != @category_filter
       if @search.present?
-        hay = "#{tx[:description]} #{tx[:category]} #{tx[:bank]} #{tx[:mode]} #{tx[:notes]}".downcase
+        hay = "#{tx.description} #{tx.category_name} #{tx.bank_account.name} #{tx.payment_mode&.name} #{tx.reference_no} #{tx.notes}".downcase
         next false unless hay.include?(@search.downcase)
       end
       true
-    end.sort_by { |t| [ t[:date].to_s, t[:created_at].to_s, t[:id].to_s ] }.reverse
+    end.reverse
 
     @prev_month = SpendVibeConstants.shift_month(@selected_month, -1)
     @next_month = SpendVibeConstants.shift_month(@selected_month, 1)
-  rescue GoogleDriveService::Error => e
-    handle_drive_error(e)
-  end
-
-  def refresh
-    require_active_workbook!
-    return if performed?
-
-    if current_drive_session.mode == "drive"
-      data = workbook_store.load
-      redirect_to root_path(bank: params[:bank], month: params[:month]),
-        notice: "Pulled #{data[:transactions].size} entries fresh from Google Drive."
-    else
-      redirect_to root_path(bank: params[:bank], month: params[:month])
-    end
-  rescue GoogleDriveService::Error => e
-    handle_drive_error(e)
-  end
-
-  def download
-    require_active_workbook!
-    return if performed?
-
-    bytes = workbook_store.export_binary
-    fname = current_drive_session.mode == "drive" ? current_drive_session.drive_file_name : current_drive_session.local_file_name
-    send_data bytes,
-      filename: fname.presence || "SpendVibe.xlsx",
-      type: GoogleDriveService::XLSX_MIME,
-      disposition: "attachment"
-  rescue GoogleDriveService::Error => e
-    handle_drive_error(e)
   end
 
   private
 
-  def resolve_month(param, transactions)
+  def resolve_month(param)
     return "all" if param == "all"
     return param if param.present? && param.match?(/\A\d{4}-\d{2}\z/)
 
     cur = SpendVibeConstants.current_month_key
-    return cur if transactions.any? { |t| t[:date].to_s.start_with?(cur) }
+    return cur if Transaction.where("TO_CHAR(tx_date, 'YYYY-MM') = ?", cur).exists?
 
-    months = transactions.map { |t| t[:date].to_s[0, 7] }.select { |m| m.match?(/\A\d{4}-\d{2}\z/) }.uniq.sort
-    months.last || cur
+    latest = Transaction.maximum(:tx_date)
+    latest ? latest.strftime("%Y-%m") : cur
+  end
+
+  def build_monthly_stats(txs)
+    grouped = Hash.new { |h, k| h[k] = { income: 0.0, expense: 0.0 } }
+    txs.each do |tx|
+      key = tx.tx_date.strftime("%Y-%m")
+      tx.income? ? grouped[key][:income] += tx.amount.to_f : grouped[key][:expense] += tx.amount.to_f
+    end
+    grouped.keys.sort.map do |month|
+      inc = grouped[month][:income].round(2)
+      exp = grouped[month][:expense].round(2)
+      { month: month, income: inc, expense: exp, net: (inc - exp).round(2) }
+    end
+  end
+
+  def build_category_stats(txs, tx_type)
+    totals = Hash.new { |h, k| h[k] = { amount: 0.0, count: 0, color: nil } }
+    grand = 0.0
+    txs.each do |tx|
+      next unless tx.tx_type == tx_type
+      cat = tx.category_name
+      totals[cat][:amount] += tx.amount.to_f
+      totals[cat][:count] += 1
+      totals[cat][:color] ||= tx.category_color
+      grand += tx.amount.to_f
+    end
+    rows = totals.map do |cat, info|
+      amt = info[:amount].round(2)
+      { category: cat, amount: amt, count: info[:count], color: info[:color], share: grand > 0 ? (amt / grand) : 0.0 }
+    end.sort_by { |r| -r[:amount] }
+    { total: grand.round(2), rows: rows }
+  end
+
+  def build_budget_rows(period_txs)
+    return [] if @selected_month == "all"
+    budgeted = @expense_types.select { |et| et.monthly_budget.present? && et.monthly_budget > 0 }
+    return [] if budgeted.empty?
+
+    spend_by_type = Hash.new(0.to_d)
+    period_txs.each { |t| spend_by_type[t.expense_type_id] += t.amount.to_d if t.expense? }
+
+    budgeted.map do |et|
+      spent = spend_by_type[et.id]
+      budget = et.monthly_budget.to_d
+      pct = budget > 0 ? ((spent / budget) * 100).round : 0
+      { type: et, spent: spent, budget: budget, pct: pct }
+    end.sort_by { |r| -r[:pct] }
   end
 end

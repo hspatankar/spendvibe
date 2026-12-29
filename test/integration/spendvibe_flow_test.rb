@@ -3,94 +3,95 @@
 require "test_helper"
 
 class SpendvibeFlowTest < ActionDispatch::IntegrationTest
-  test "full local workbook flow: add income/expense, opening balance, CSV import, download .xlsx, zero financial data in cookies" do
-    # 1. Welcome page
-    get root_path
-    assert_response :success
-    assert_includes response.body, "Connect Google Drive"
+  setup do
+    Rails.application.load_seed
+  end
 
-    # 2. Start blank 4-sheet workbook
-    post blank_workbook_path
-    assert_redirected_to root_path
-    follow_redirect!
+  test "full PostgreSQL workflow: add bank & account, add income/expense types & budgets, transactions, CSV import, sync center & xlsx download" do
+    # 1. Dashboard loads seeded accounts
+    get root_path
     assert_response :success
     assert_includes response.body, "SBI"
     assert_includes response.body, "HDFC"
     assert_includes response.body, "Janata Sahakari"
 
-    # 3. Update opening balances
-    patch opening_balances_path, params: {
-      opening_balances: { "SBI" => "10000", "HDFC" => "5000", "Janata Sahakari" => "12000" }
-    }
-    assert_redirected_to root_path(bank: "ALL")
-    post transactions_path, params: {
-      type: "Income", bank: "SBI", date: "2026-12-01", category: "Salary",
-      mode: "NEFT / IMPS", description: "Monthly Salary", amount: "80000"
-    }
-    assert_redirected_to root_path(bank: "ALL", month: "2026-12")
+    # 2. Add a new bank & bank account
+    post banks_path, params: { bank: { name: "ICICI", full_name: "ICICI Bank", short_code: "ICICI", color_hex: "#ea580c" } }
+    assert_redirected_to bank_accounts_path
+    icici = Bank.find_by!(name: "ICICI")
 
-    post transactions_path, params: {
-      type: "Expense", bank: "HDFC", date: "2026-12-10", category: "Groceries",
-      mode: "UPI", description: "BigBasket", amount: "3500"
+    post bank_accounts_path, params: {
+      bank_account: {
+        bank_id: icici.id, name: "ICICI Salary", sheet_name: "ICICI Salary",
+        account_type: "Savings", account_number_last4: "4321", opening_balance: "20000", color_hex: "#ea580c"
+      }
     }
-    assert_redirected_to root_path(bank: "ALL", month: "2026-12")
+    assert_redirected_to bank_accounts_path
+    icici_acct = BankAccount.find_by!(sheet_name: "ICICI Salary")
 
+    # 3. Add custom income type, expense type with budget, and payment mode
+    post income_types_path, params: { income_type: { name: "Consulting", color_hex: "#0ea5e9" } }
+    post expense_types_path, params: { expense_type: { name: "Cloud Hosting", color_hex: "#9333ea", monthly_budget: "5000" } }
+    post payment_modes_path, params: { payment_mode: { name: "Corporate Card" } }
+
+    # 4. Add income & expense transactions (should be marked unsynced / pending)
+    post transactions_path, params: {
+      tx_type: "income", bank_account_id: icici_acct.id, tx_date: "2026-12-01",
+      amount: "100000", description: "Client Retainer", income_type_id: IncomeType.find_by!(name: "Consulting").id,
+      payment_mode_id: PaymentMode.find_by!(name: "NEFT / IMPS").id
+    }
+    post transactions_path, params: {
+      tx_type: "expense", bank_account_id: icici_acct.id, tx_date: "2026-12-10",
+      amount: "2500", description: "Render Server", expense_type_id: ExpenseType.find_by!(name: "Cloud Hosting").id,
+      payment_mode_id: PaymentMode.find_by!(name: "Corporate Card").id
+    }
+    assert_equal 2, Transaction.unsynced.count
+
+    # Check cookie has ZERO financial data
     follow_redirect!
     assert_response :success
-    assert_includes response.body, "Monthly Salary"
-    assert_includes response.body, "BigBasket"
+    assert_includes response.body, "Render Server"
+    assert_includes response.body, "Cloud Hosting"
+    refute_includes response.headers["Set-Cookie"].to_s, "Render Server"
 
-    # Verify ZERO financial data in cookie header!
-    cookie_header = response.headers["Set-Cookie"].to_s
-    refute_includes cookie_header, "Monthly Salary"
-    refute_includes cookie_header, "BigBasket"
-    refute_includes cookie_header, "80000"
-
-    # 5. Upload CSV statement with 1 duplicate + 1 new entry
+    # 5. CSV statement import with 1 duplicate + 1 new entry
     csv_body = "Date,Narration,Withdrawal Amt.,Deposit Amt.\n" \
-               "10/12/2026,BIGBASKET ORDER,3500.00,\n" \
-               "12/12/2026,UPI/DR/SWIGGY DINNER,620.00,\n"
-    Tempfile.create([ "hdfc_stmt_", ".csv" ]) do |tf|
+               "10/12/2026,RENDER SERVER,2500.00,\n" \
+               "14/12/2026,UPI/DR/SWIGGY DINNER,550.00,\n"
+    Tempfile.create([ "icici_stmt_", ".csv" ]) do |tf|
       tf.write(csv_body)
       tf.flush
-      upload = Rack::Test::UploadedFile.new(tf.path, "text/csv", original_filename: "hdfc_dec.csv")
-      post preview_import_path, params: { file: upload, default_bank: "HDFC" }
+      upload = Rack::Test::UploadedFile.new(tf.path, "text/csv", original_filename: "icici_dec.csv")
+      post preview_import_path, params: { file: upload, default_account_id: icici_acct.id }
       assert_redirected_to new_import_path
     end
-
     follow_redirect!
     assert_response :success
     assert_includes response.body, "Duplicate"
-    assert_includes response.body, "SWIGGY DINNER"
 
-    # Read temp import row temp_ids from server-side preview HTML and confirm only SWIGGY
     ds = DriveSession.order(:created_at).last
     pending = JSON.parse(File.read(Rails.root.join("tmp", "imports", "#{ds.session_key}.json")))
     rows_params = {}
     pending["rows"].each do |r|
-      rows_params[r["temp_id"]] = {
-        "selected" => r["dup_status"] == "duplicate" ? "0" : "1",
-        "bank" => r["bank"],
-        "category" => r["category"]
-      }
+      rows_params[r["temp_id"]] = { "selected" => r["dup_status"] == "duplicate" ? "0" : "1", "bank_account_id" => r["bank_account_id"], "category" => r["category"] }
     end
     post confirm_import_path, params: { rows: rows_params }
-    assert_redirected_to root_path(bank: "ALL", month: "2026-12")
-    follow_redirect!
-    assert_response :success
-    assert_includes response.body, "SWIGGY DINNER"
+    assert_equal 3, Transaction.count
 
-    # 6. Download real .xlsx and verify 3 transactions across 4 sheets
+    # 6. Sync center shows 3 pending & Download .xlsx exports all 4 accounts + Summary + Categories
+    get sync_path
+    assert_response :success
+    assert_includes response.body, "Summary + 4 accounts + Categories"
+    assert_includes response.body, "3 total entries in Postgres"
+
     get download_workbook_path
     assert_response :success
     assert_equal GoogleDriveService::XLSX_MIME, response.media_type
-    parsed = XlsxParser.parse_binary(response.body)
-    assert_equal 3, parsed[:transactions].size
-    assert_equal 10_000.0, parsed[:opening_balances]["SBI"]
+    assert_equal 1, SyncLog.where(direction: "export").count
 
-    # 7. Drive settings page loads cleanly
-    get drive_settings_path
-    assert_response :success
-    assert_includes response.body, "/auth/google/callback"
+    parsed = XlsxParser.parse_binary(response.body)
+    assert_equal 4, parsed[:sheets].size
+    icici_rows = parsed[:sheets].find { |s| s[:sheet_name] == "ICICI Salary" }[:rows]
+    assert_equal 3, icici_rows.size
   end
 end

@@ -1,7 +1,7 @@
 <div class="page-shell" style="max-width:700px">
   <div class="page-header">
     <h1>Google Drive .xlsx Sync</h1>
-    <%= link_to "← Back", root_path, class: "btn btn-secondary btn-sm" %>
+    <%= link_to "← Sync Center", sync_path, class: "btn btn-secondary btn-sm" %>
   </div>
 
   <% if @ds.connected_to_drive? %>
@@ -13,7 +13,7 @@
         <% if @ds.drive_web_view_link.present? %>
           <a href="<%= @ds.drive_web_view_link %>" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open in Drive</a>
         <% end %>
-        <%= button_to "Pull Latest", refresh_drive_path, method: :post, class: "btn btn-secondary btn-sm" %>
+        <%= button_to "Pull Latest", sync_pull_path, method: :post, class: "btn btn-secondary btn-sm" %>
         <%= button_to "Disconnect", disconnect_drive_path, method: :post, class: "btn btn-danger btn-sm" %>
         <%= button_to "Forget Credentials", forget_drive_path, method: :post, class: "btn btn-ghost btn-sm", data: { turbo_confirm: "Remove saved Google OAuth credentials from this server session?" } %>
       </div>
@@ -23,7 +23,7 @@
   <div class="card">
     <div class="card-body">
       <p class="help-text" style="margin:0 0 16px">
-        Rails uses the server-side <strong>OAuth 2.0 Authorization Code flow</strong> with an encrypted <strong>refresh token</strong> in SQLite — so you sign in once and <strong>never get disconnected on page refresh</strong>. No expense data is ever stored in the database, cookies, or browser storage.
+        Rails stores an encrypted <strong>refresh token</strong> in PostgreSQL (<code>drive_sessions</code>) so you stay connected across restarts. When you click <strong>Sync to Drive</strong>, SpendVibe exports a styled multi-sheet <code>.xlsx</code> (<code>Summary</code> + every active bank account + <code>Categories</code>).
       </p>
 
       <%= form_with url: connect_drive_path, method: :post, local: true, style: "display:flex;flex-direction:column;gap:14px" do %>

@@ -1,0 +1,91 @@
+<div class="page-shell">
+  <div class="page-header">
+    <div>
+      <h1>Google Drive Sync Center</h1>
+      <p class="help-text" style="margin:4px 0 0">Your local PostgreSQL data stays fast and offline-ready. Sync pushes a fresh multi-sheet <code>.xlsx</code> workbook to Google Drive on demand.</p>
+    </div>
+    <%= link_to "Drive OAuth Settings", drive_settings_path, class: "btn btn-secondary btn-sm" %>
+  </div>
+
+  <% if @conflict %>
+    <div class="banner warning">
+      <div>The <code>.xlsx</code> on Google Drive changed outside SpendVibe. Pull latest first or overwrite Drive explicitly.</div>
+      <div style="display:flex;gap:8px">
+        <%= button_to "Pull from Drive", sync_pull_path, method: :post, class: "btn btn-primary btn-sm" %>
+        <%= button_to "Overwrite Drive", sync_push_path(force: 1), method: :post, class: "btn btn-danger btn-sm", data: { turbo_confirm: "Overwrite remote Google Drive .xlsx with local PostgreSQL data?" } %>
+      </div>
+    </div>
+  <% end %>
+
+  <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
+    <div class="kpi-card">
+      <span class="kpi-label">Drive Status</span>
+      <div class="kpi-value" style="font-size:19px"><%= @ds.connected_to_drive? ? "Connected" : "Not Connected" %></div>
+      <div class="kpi-sub"><%= @ds.account_email.presence || "Configure OAuth to enable sync" %></div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Pending Changes</span>
+      <div class="kpi-value tabular <%= @pending_count > 0 ? 'expense' : 'income' %>"><%= @pending_count %></div>
+      <div class="kpi-sub"><%= @total_count %> total entries in Postgres</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Workbook Sheets</span>
+      <div class="kpi-value tabular"><%= @account_count + 2 %></div>
+      <div class="kpi-sub">Summary + <%= @account_count %> accounts + Categories</div>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Last Synced</span>
+      <div class="kpi-value" style="font-size:16px"><%= @ds.last_synced_at ? @ds.last_synced_at.in_time_zone("Asia/Kolkata").strftime("%d %b, %I:%M %p") : "Never" %></div>
+      <div class="kpi-sub"><code><%= @ds.drive_file_name %></code></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-body" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <% if @ds.connected_to_drive? %>
+          <%= button_to "Sync to Drive (Push .xlsx)", sync_push_path, method: :post, class: "btn btn-income" %>
+          <%= button_to "Pull from Drive (.xlsx)", sync_pull_path, method: :post, class: "btn btn-secondary" %>
+          <% if @ds.drive_web_view_link.present? %>
+            <a href="<%= @ds.drive_web_view_link %>" target="_blank" rel="noopener" class="btn btn-secondary">Open in Drive</a>
+          <% end %>
+        <% else %>
+          <%= link_to "Connect Google Drive", drive_settings_path, class: "btn btn-income" %>
+        <% end %>
+        <%= link_to "Download .xlsx Backup", download_workbook_path, class: "btn btn-primary" %>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2 class="card-title">Sync History</h2></div>
+    <% if @sync_logs.empty? %>
+      <div class="empty-state"><p style="margin:0">No sync activity yet. Click <strong>Sync to Drive</strong> or <strong>Download .xlsx</strong> to create your first snapshot.</p></div>
+    <% else %>
+      <div class="table-wrap" style="display:block">
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th>Time (IST)</th>
+              <th>Action</th>
+              <th>Status</th>
+              <th class="num">Records</th>
+              <th>Summary</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% @sync_logs.each do |log| %>
+              <tr>
+                <td class="tabular" style="white-space:nowrap"><%= log.created_at.in_time_zone("Asia/Kolkata").strftime("%d %b %Y, %I:%M %p") %></td>
+                <td><span class="pill-tag"><%= log.direction.upcase %></span></td>
+                <td><span class="status-chip <%= log.status %>"><%= log.status.capitalize %></span></td>
+                <td class="num tabular"><%= log.records_count %></td>
+                <td><%= log.summary %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </div>
+</div>

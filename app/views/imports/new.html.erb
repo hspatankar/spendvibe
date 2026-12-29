@@ -1,22 +1,21 @@
 <div class="page-shell">
   <div class="page-header">
-    <h1>Upload Bank Statement or .xlsx</h1>
-    <%= link_to "← Back to Dashboard", root_path, class: "btn btn-secondary btn-sm" %>
+    <div>
+      <h1>Upload Bank Statement or .xlsx</h1>
+      <p class="help-text" style="margin:4px 0 0">Rows import into PostgreSQL with 1-to-1 duplicate detection, then push to Drive whenever you click <strong>Sync</strong>.</p>
+    </div>
+    <%= link_to "← Dashboard", root_path, class: "btn btn-secondary btn-sm" %>
   </div>
 
   <% if @preview.blank? %>
     <div class="card">
       <div class="card-body">
-        <p class="help-text" style="margin:0 0 16px">
-          Forgot to log expenses or income? Upload an <strong>.xlsx</strong> or <strong>.csv</strong> bank statement (SBI, HDFC, Janata Sahakari) or a previous SpendVibe workbook. Duplicates are automatically detected and skipped before merging into your Google Drive <code>.xlsx</code>.
-        </p>
-
         <%= form_with url: preview_import_path, method: :post, multipart: true, local: true, style: "display:flex;flex-direction:column;gap:14px" do %>
-          <div class="field" style="max-width:300px">
-            <label for="default_bank">Default Bank (if sheet name doesn't say)</label>
-            <select id="default_bank" name="default_bank">
-              <% SpendVibeConstants::BANKS.each do |b| %>
-                <option value="<%= b[:id] %>" <%= "selected" if @default_bank == b[:id] %>><%= b[:name] %> (<%= b[:full_name] %>)</option>
+          <div class="field" style="max-width:320px">
+            <label for="default_account_id">Default Bank Account (if sheet name doesn't match)</label>
+            <select id="default_account_id" name="default_account_id">
+              <% @bank_accounts.each do |a| %>
+                <option value="<%= a.id %>" <%= "selected" if @default_account_id.to_s == a.id.to_s %>><%= a.display_label %> [<%= a.bank.name %>]</option>
               <% end %>
             </select>
           </div>
@@ -24,11 +23,11 @@
           <label class="dropzone" style="cursor:pointer">
             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             <strong>Choose an .xlsx or .csv statement</strong>
-            <span id="chosenFileLabel" style="font-size:12.5px;color:var(--text-muted)">Supports SBI, HDFC, Janata Sahakari &amp; SpendVibe .xlsx</span>
+            <span id="chosenFileLabel" style="font-size:12.5px;color:var(--text-muted)">Supports SBI, HDFC, Janata Sahakari &amp; any custom bank statement</span>
             <input type="file" name="file" accept=".xlsx,.csv,.txt,.xls" required class="hidden" onchange="document.getElementById('chosenFileLabel').textContent = this.files[0]?.name || ''">
           </label>
 
-          <div style="display:flex;gap:10px;justify-content:flex-end">
+          <div style="display:flex;justify-content:flex-end">
             <button type="submit" class="btn btn-income">Preview Entries &amp; Check Duplicates</button>
           </div>
         <% end %>
@@ -38,8 +37,8 @@
     <% rows = Array(@preview["rows"]) %>
     <% new_count = rows.count { |r| r["dup_status"] != "duplicate" } %>
     <% dup_count = rows.count { |r| r["dup_status"] == "duplicate" } %>
-    <% inc_sum = rows.select { |r| r["selected"] && r["type"] == "Income" }.sum { |r| r["amount"].to_f } %>
-    <% exp_sum = rows.select { |r| r["selected"] && r["type"] == "Expense" }.sum { |r| r["amount"].to_f } %>
+    <% inc_sum = rows.select { |r| r["selected"] && r["tx_type"] == "income" }.sum { |r| r["amount"].to_f } %>
+    <% exp_sum = rows.select { |r| r["selected"] && r["tx_type"] == "expense" }.sum { |r| r["amount"].to_f } %>
 
     <div class="import-summary-bar">
       <span class="import-stat"><%= @preview["file_name"] %> · <%= rows.size %> found</span>
@@ -52,17 +51,17 @@
     <%= form_with url: confirm_import_path, method: :post, local: true do %>
       <div class="card">
         <div class="card-head">
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" class="btn btn-secondary btn-sm" onclick="toggleImportRows('new')">Select New Only</button>
             <button type="button" class="btn btn-ghost btn-sm" onclick="toggleImportRows('none')">Clear All</button>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <select id="bulkBankSel" class="filter-select" style="height:34px">
-              <% SpendVibeConstants::BANKS.each do |b| %>
-                <option value="<%= b[:id] %>" <%= "selected" if @preview["detected_bank"] == b[:id] %>><%= b[:name] %></option>
+            <select id="bulkAcctSel" class="filter-select" style="height:34px">
+              <% @bank_accounts.each do |a| %>
+                <option value="<%= a.id %>" <%= "selected" if @preview["detected_account_id"].to_i == a.id %>><%= a.display_label %></option>
               <% end %>
             </select>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="applyBulkBank()">Apply Bank to All</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="applyBulkAcct()">Apply Account to All</button>
           </div>
         </div>
 
@@ -73,7 +72,7 @@
                 <th style="width:36px"></th>
                 <th>Status</th>
                 <th>Date</th>
-                <th>Bank</th>
+                <th>Account</th>
                 <th>Description</th>
                 <th>Category</th>
                 <th class="num">Amount</th>
@@ -81,37 +80,30 @@
             </thead>
             <tbody>
               <% rows.each do |r| %>
-                <% is_inc = r["type"] == "Income" %>
-                <% cats = is_inc ? SpendVibeConstants::INCOME_CATEGORIES : SpendVibeConstants::EXPENSE_CATEGORIES %>
+                <% is_inc = r["tx_type"] == "income" %>
+                <% cat_list = (is_inc ? @income_types : @expense_types).map(&:name) %>
+                <% opts = cat_list.include?(r["category"]) ? cat_list : [ r["category"] ] + cat_list %>
                 <tr class="<%= r['dup_status'] == 'duplicate' ? 'row-dup' : '' %>" data-dup-status="<%= r['dup_status'] %>">
+                  <td><input type="checkbox" name="rows[<%= r['temp_id'] %>][selected]" value="1" <%= "checked" if r["selected"] %> style="width:16px;height:16px;accent-color:var(--accent)"></td>
                   <td>
-                    <input type="checkbox" name="rows[<%= r['temp_id'] %>][selected]" value="1" <%= "checked" if r["selected"] %> style="width:16px;height:16px;accent-color:var(--accent)">
+                    <span class="badge-status <%= r['dup_status'] %>"><%= r["dup_status"].capitalize %></span>
                   </td>
+                  <td class="tabular" style="white-space:nowrap"><%= Date.parse(r["tx_date"]).strftime("%d %b %Y") rescue r["tx_date"] %></td>
                   <td>
-                    <% if r["dup_status"] == "duplicate" %>
-                      <span class="badge-status duplicate">Duplicate</span>
-                    <% elsif r["dup_status"] == "similar" %>
-                      <span class="badge-status similar">Similar</span>
-                    <% else %>
-                      <span class="badge-status new">New</span>
-                    <% end %>
-                  </td>
-                  <td class="tabular" style="white-space:nowrap"><%= Date.parse(r["date"]).strftime("%d %b %Y") rescue r["date"] %></td>
-                  <td>
-                    <select name="rows[<%= r['temp_id'] %>][bank]" class="filter-select imp-bank-sel" style="height:32px;font-size:12px">
-                      <% SpendVibeConstants::BANKS.each do |b| %>
-                        <option value="<%= b[:id] %>" <%= "selected" if r["bank"] == b[:id] %>><%= b[:name] %></option>
+                    <select name="rows[<%= r['temp_id'] %>][bank_account_id]" class="filter-select imp-acct-sel" style="height:32px;font-size:12px">
+                      <% @bank_accounts.each do |a| %>
+                        <option value="<%= a.id %>" <%= "selected" if r["bank_account_id"].to_i == a.id %>><%= a.name %></option>
                       <% end %>
                     </select>
                   </td>
                   <td>
-                    <div class="tx-desc" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="<%= r['description'] %>"><%= r["description"] %></div>
-                    <div class="tx-note"><%= r["mode"] %><%= " · #{r['notes']}" if r["notes"].present? %></div>
+                    <div class="tx-desc" style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="<%= r['description'] %>"><%= r["description"] %></div>
+                    <div class="tx-note"><%= r["mode"] %><%= " · #{r['reference_no']}" if r["reference_no"].present? %></div>
                   </td>
                   <td>
                     <select name="rows[<%= r['temp_id'] %>][category]" class="filter-select" style="height:32px;font-size:12px">
-                      <% (cats.include?(r["category"]) ? cats : [ r["category"] ] + cats).each do |cat| %>
-                        <option value="<%= cat %>" <%= "selected" if r["category"] == cat %>><%= cat %></option>
+                      <% opts.each do |c| %>
+                        <option value="<%= c %>" <%= "selected" if r["category"] == c %>><%= c %></option>
                       <% end %>
                     </select>
                   </td>
@@ -126,7 +118,7 @@
           <%= link_to "Choose Another File", cancel_import_path, data: { turbo_method: :delete }, class: "btn btn-secondary" %>
           <div class="modal-foot-right">
             <%= link_to "Cancel", cancel_import_path, data: { turbo_method: :delete }, class: "btn btn-ghost" %>
-            <button type="submit" class="btn btn-income">Import Selected Entries</button>
+            <button type="submit" class="btn btn-income">Import Selected into PostgreSQL</button>
           </div>
         </div>
       </div>
@@ -136,13 +128,12 @@
       function toggleImportRows(mode) {
         document.querySelectorAll("tr[data-dup-status]").forEach(function (tr) {
           const cb = tr.querySelector("input[type=checkbox]");
-          if (!cb) return;
-          cb.checked = mode === "new" ? tr.dataset.dupStatus !== "duplicate" : false;
+          if (cb) cb.checked = mode === "new" ? tr.dataset.dupStatus !== "duplicate" : false;
         });
       }
-      function applyBulkBank() {
-        const val = document.getElementById("bulkBankSel").value;
-        document.querySelectorAll(".imp-bank-sel").forEach(function (sel) { sel.value = val; });
+      function applyBulkAcct() {
+        const val = document.getElementById("bulkAcctSel").value;
+        document.querySelectorAll(".imp-acct-sel").forEach(function (sel) { sel.value = val; });
       }
     </script>
   <% end %>

@@ -1,43 +1,46 @@
-# SpendVibe (Rails 8.1)
+# SpendVibe — Full-Fledged Local Rails 8.1 + PostgreSQL Finance Tracker
 
-A personal **income & expense tracker** for **desktop and phone**, built with **Ruby 4.0.10** and **Rails 8.1.4.1**, using a styled 4-sheet **`.xlsx` workbook on Google Drive** as the single source of truth.
+A local-first **personal income & expense tracker** built with **Ruby 4.0.10**, **Rails 8.1.4.1**, and **PostgreSQL 15**, with **on-demand `.xlsx` sync to Google Drive** (every bank account gets its own styled sheet tab!).
+
+## Database Schema (PostgreSQL)
+- **`banks`** — Bank directory (`SBI`, `HDFC`, `Janata Sahakari`, plus any custom banks you add)
+- **`bank_accounts`** — Unlimited bank accounts (`Savings`, `Current`, `FD`, `Credit Card`, `Cash`, `Wallet`, `Investment`), opening balance, last 4 digits, color, and Excel sheet tab name (≤31 chars)
+- **`income_types`** — Income categories (`Salary`, `Bank Interest`, `Dividend`, custom types)
+- **`expense_types`** — Expense categories (`Food & Dining`, `Groceries`, `Bills & Utilities`, custom types) with optional **monthly budgets**
+- **`payment_modes`** — Payment methods (`UPI`, `NEFT / IMPS`, `Credit Card`, `Auto-Debit`, custom modes)
+- **`transactions`** — Income & expense entries with foreign keys, `external_uid`, `reference_no`, `notes`, and `synced_at` (tracks pending changes!)
+- **`sync_logs`** — Complete audit log of every `PUSH`, `PULL`, `IMPORT`, and `EXPORT`
+- **`drive_sessions`** — Encrypted server-side Google OAuth 2.0 connection + refresh token (`AES-256-GCM`)
 
 ## Key Features
-- **Real `.xlsx` Source of Truth (4 Styled Sheets via `caxlsx` & `roo`)**:
-  1. `Summary` — bank-wise `Opening Balance`, `Total Income`, `Total Expense`, `Net Flow`, `Closing Balance`, and entry count using live Excel formulas, plus monthly cashflow and category breakdowns.
-  2. `SBI`, `HDFC`, `Janata Sahakari` — separate sheet per bank with editable Opening Balance (`A4`), separate Income/Expense columns, chronological running balance formulas, frozen header, auto-filter, totals row, and INR (`₹`) formatting.
-- **Persistent Server-Side Google OAuth 2.0**:
-  - Uses the **Authorization Code Flow** with `access_type=offline` and an **AES-256-GCM encrypted refresh token** stored server-side in SQLite (`drive_sessions`).
-  - **Refresh the page, close the tab, or reopen tomorrow** — Rails refreshes your Google token automatically and pulls fresh `.xlsx` bytes directly from Drive.
-  - **Zero expense data in SQLite, cookies, `localStorage`, or `sessionStorage`**. The browser cookie holds only a random HttpOnly session ID UUID.
-- **Bank Statement & `.xlsx` Upload**:
-  - Upload `.xlsx` or `.csv` statements from **SBI**, **HDFC**, **Janata Sahakari**, or a previous SpendVibe workbook.
-  - Auto-detects headers past preamble rows, guesses **Bank**, **Payment Mode** (`UPI`, `NEFT / IMPS`, `Auto-Debit`, etc.), and **Category** from Indian narration strings.
-  - **1-to-1 Duplicate Detection** flags exact matches (`Duplicate`, unchecked) and ±2-day matches (`Similar`, checked) in an interactive preview screen before merging straight into Drive.
-- **Local `.xlsx` Mode**: Start a blank 4-sheet workbook or open an existing `.xlsx` without Google OAuth; download anytime.
-- **Desktop + Phone PWA**: Responsive ledger table on desktop, tap-to-edit cards & sticky `+ Income` / `− Expense` bar on phone, crisp SVG charts, light/dark toggle, and installable PWA manifest.
+- **Add / Manage Unlimited Banks & Bank Accounts** (`/bank_accounts`) — every active account automatically gets its own styled Excel sheet tab in the synced `.xlsx` workbook.
+- **Income Types, Expense Types, Monthly Budgets & Payment Modes** (`/categories`) — full CRUD with live monthly budget progress bars on the dashboard.
+- **Explicit Sync to Google Drive (`.xlsx`)** (`/sync`) — work fast & offline in PostgreSQL; top bar shows a pending changes badge (`Sync (3)`). Click **Sync to Drive** whenever you want to push a fresh styled `.xlsx` (`Summary` + every active bank account + `Categories`) with real Excel `<f>` formulas and running balances. Click **Pull from Drive** to merge edits made externally in Excel/Sheets back into PostgreSQL.
+- **Bank Statement & `.xlsx` Upload** (`/imports/new`) — upload `.xlsx` or `.csv` statements with auto-detection of headers, accounts, categories, payment modes, and **1-to-1 duplicate detection** before merging into PostgreSQL.
+- **Zero Financial Data in Cookies / Browser Storage** — browser cookie holds only a random HttpOnly session UUID.
+- **Desktop & Phone Responsive UI** — crisp SVG charts (Monthly Cashflow + Category Donut), desktop ledger table, mobile cards, sticky bottom `+ Income` / `− Expense` bar, light/dark toggle.
 
 ## Quick Start (Local)
 ```bash
-# Requires Ruby 4.0.10 (rbenv)
+# Ensure PostgreSQL 15 is running:
+brew services start postgresql@15
+
+# Setup & run:
 bundle install
-bin/rails db:prepare
+bin/rails db:prepare db:seed
 bin/rails server
 ```
 Open **http://localhost:3000**.
 
-## Google OAuth Setup (Web Application)
-1. Copy `.env.example` to `.env` (gitignored — never commit real secrets!).
-2. In [Google Cloud Console](https://console.cloud.google.com/), create/select a project and enable **Google Drive API**.
-3. Configure **OAuth consent screen** → External → add your Gmail as a Test User.
-4. Create an **OAuth 2.0 Client ID** → **Web application** with Authorized Redirect URI:
-   - Local: `http://localhost:3000/auth/google/callback`
-   - Production: `https://<your-app-domain>/auth/google/callback`
-5. Put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` (or enter them in the **Connect Drive** page — encrypted server-side).
-6. Sign in once with Google. SpendVibe creates/opens `SpendVibe/SpendVibe.xlsx` using minimal `drive.file` scope (check the optional broader `drive` scope box only to open an existing `.xlsx` created outside SpendVibe).
+## Connecting Google Drive (Persistent Server-Side OAuth)
+1. Copy `.env.example` to `.env` (gitignored).
+2. In [Google Cloud Console](https://console.cloud.google.com/), enable **Google Drive API**.
+3. Create an **OAuth 2.0 Client ID** → **Web application** with Authorized Redirect URI:
+   - `http://localhost:3000/auth/google/callback`
+4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` (or enter them on `/drive/settings`).
+5. Sign in once — Rails refreshes tokens automatically via the encrypted refresh token in PostgreSQL.
 
 ## Running Tests
 ```bash
 bin/rails test
 ```
-Tests exercise real binary `.xlsx` generation (`caxlsx`) + parsing (`roo`), SBI/HDFC statement importing, 1-to-1 duplicate detection, and full Rails controller integration flows (including verifying zero financial data in cookies).

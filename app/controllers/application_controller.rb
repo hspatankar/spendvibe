@@ -2,15 +2,17 @@
 
 class ApplicationController < ActionController::Base
   allow_browser versions: :modern
-  helper_method :current_drive_session, :workbook_active?, :format_inr, :format_short_inr
+  helper_method :current_drive_session, :pending_sync_count, :format_inr, :format_short_inr
 
   private
 
   def current_drive_session
     @current_drive_session ||= begin
       key = session[:drive_session_key].presence
-      ds = DriveSession.for_key(key)
-      unless ds
+      ds = DriveSession.for_key(key) || DriveSession.order(updated_at: :desc).first
+      if ds
+        session[:drive_session_key] = ds.session_key
+      else
         key = SecureRandom.uuid
         session[:drive_session_key] = key
         ds = DriveSession.create!(
@@ -24,12 +26,8 @@ class ApplicationController < ActionController::Base
     end
   end
 
-  def workbook_store
-    @workbook_store ||= WorkbookStore.new(current_drive_session)
-  end
-
-  def workbook_active?
-    current_drive_session.mode != "welcome"
+  def pending_sync_count
+    @pending_sync_count ||= Transaction.unsynced.count
   end
 
   def format_inr(value, sign: false, compact: false)
@@ -40,25 +38,14 @@ class ApplicationController < ActionController::Base
     SpendVibeConstants.format_short_inr(value)
   end
 
-  def require_active_workbook!
-    return if workbook_active?
-    redirect_to root_path, alert: "Connect Google Drive or start a local .xlsx workbook first."
-  end
-
-  def handle_drive_error(error)
+  def handle_drive_error(error, redirect_target = sync_path)
     case error
     when GoogleDriveService::AuthError
-      flash[:alert] = "#{error.message}"
-      redirect_to drive_settings_path
+      redirect_to drive_settings_path, alert: error.message
     when GoogleDriveService::ConflictError
-      flash[:alert] = "#{error.message}"
-      redirect_to root_path(bank: params[:return_bank], month: params[:return_month], conflict: 1)
-    when GoogleDriveService::ReadOnlySheetError
-      flash[:alert] = "#{error.message}"
-      redirect_to root_path
+      redirect_to sync_path(conflict: 1), alert: error.message
     else
-      flash[:alert] = "Google Drive error: #{error.message}"
-      redirect_to root_path
+      redirect_to redirect_target, alert: "Google Drive error: #{error.message}"
     end
   end
 end

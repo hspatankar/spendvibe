@@ -1,0 +1,121 @@
+<div class="page-shell">
+  <div class="page-header">
+    <div>
+      <h1>Categories, Budgets &amp; Modes</h1>
+      <p class="help-text" style="margin:4px 0 0">Manage your PostgreSQL <code>income_types</code>, <code>expense_types</code> (with monthly budgets), and <code>payment_modes</code>.</p>
+    </div>
+    <%= link_to "← Dashboard", root_path, class: "btn btn-secondary btn-sm" %>
+  </div>
+
+  <div class="mgmt-grid">
+    <!-- Expense Types + Monthly Budgets -->
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Expense Types (<%= @expense_types.size %>)</h2></div>
+      <div class="card-body" style="border-bottom:1px solid var(--border)">
+        <%= form_with model: ExpenseType.new, url: expense_types_path, local: true do |f| %>
+          <div class="inline-form-grid">
+            <div class="field">
+              <%= f.label :name, "Name" %>
+              <%= f.text_field :name, placeholder: "e.g. Subscriptions", required: true %>
+            </div>
+            <div class="field">
+              <%= f.label :monthly_budget, "Monthly Budget (₹)" %>
+              <%= f.number_field :monthly_budget, step: 1, placeholder: "Optional" %>
+            </div>
+            <div class="field" style="max-width:74px">
+              <%= f.label :color_hex, "Color" %>
+              <%= f.color_field :color_hex, value: "#f43f5e" %>
+            </div>
+            <div><%= f.submit "+ Add", class: "btn btn-expense", style: "width:100%" %></div>
+          </div>
+        <% end %>
+      </div>
+
+      <div>
+        <% @expense_types.each do |et| %>
+          <% spent = (@month_spend[et.id] || 0).to_f %>
+          <% count = @expense_counts[et.id] || 0 %>
+          <div class="mgmt-row" style="<%= 'opacity:0.55' unless et.active? %>">
+            <div class="mgmt-meta">
+              <span class="color-swatch" style="background:<%= et.color_hex %>"></span>
+              <div>
+                <div style="font-weight:700;font-size:13.5px">
+                  <%= et.name %>
+                  <% unless et.active? %><span class="status-chip archived">Archived</span><% end %>
+                </div>
+                <div class="mgmt-sub tabular"><%= count %> txn · This month: <%= format_short_inr(spent) %></div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <%= form_with model: et, url: expense_type_path(et), method: :patch, local: true, style: "display:inline-flex;gap:4px;align-items:center" do |f| %>
+                <%= f.number_field :monthly_budget, step: 100, placeholder: "Budget", class: "filter-select tabular", style: "width:88px;height:30px;font-size:12px" %>
+                <%= f.submit "Save", class: "btn btn-secondary btn-sm", style: "height:30px;padding:0 9px" %>
+              <% end %>
+              <%= button_to (count > 0 ? (et.active? ? "Archive" : "Restore") : "×"), expense_type_path(et), method: :delete, class: "btn btn-ghost btn-sm", style: "height:30px;padding:0 8px;color:var(--expense)" %>
+            </div>
+          </div>
+        <% end %>
+      </div>
+    </div>
+
+    <!-- Income Types -->
+    <div style="display:flex;flex-direction:column;gap:16px">
+      <div class="card">
+        <div class="card-head"><h2 class="card-title">Income Types (<%= @income_types.size %>)</h2></div>
+        <div class="card-body" style="border-bottom:1px solid var(--border)">
+          <%= form_with model: IncomeType.new, url: income_types_path, local: true do |f| %>
+            <div class="inline-form-grid">
+              <div class="field">
+                <%= f.label :name, "Name" %>
+                <%= f.text_field :name, placeholder: "e.g. Consulting", required: true %>
+              </div>
+              <div class="field" style="max-width:74px">
+                <%= f.label :color_hex, "Color" %>
+                <%= f.color_field :color_hex, value: "#059669" %>
+              </div>
+              <div><%= f.submit "+ Add", class: "btn btn-income", style: "width:100%" %></div>
+            </div>
+          <% end %>
+        </div>
+
+        <div>
+          <% @income_types.each do |it| %>
+            <% count = @income_counts[it.id] || 0 %>
+            <div class="mgmt-row" style="<%= 'opacity:0.55' unless it.active? %>">
+              <div class="mgmt-meta">
+                <span class="color-swatch" style="background:<%= it.color_hex %>"></span>
+                <div>
+                  <div style="font-weight:700;font-size:13.5px">
+                    <%= it.name %>
+                    <% unless it.active? %><span class="status-chip archived">Archived</span><% end %>
+                  </div>
+                  <div class="mgmt-sub"><%= count %> txn<%= " · #{it.description}" if it.description.present? %></div>
+                </div>
+              </div>
+              <%= button_to (count > 0 ? (it.active? ? "Archive" : "Restore") : "Delete"), income_type_path(it), method: :delete, class: "btn btn-ghost btn-sm", style: "color:var(--expense)" %>
+            </div>
+          <% end %>
+        </div>
+      </div>
+
+      <!-- Payment Modes -->
+      <div class="card">
+        <div class="card-head"><h2 class="card-title">Payment Modes (<%= @payment_modes.size %>)</h2></div>
+        <div class="card-body" style="border-bottom:1px solid var(--border)">
+          <%= form_with model: PaymentMode.new, url: payment_modes_path, local: true, style: "display:flex;gap:8px" do |f| %>
+            <%= f.text_field :name, placeholder: "e.g. GPay, PhonePe, Wallet", class: "search-input", required: true %>
+            <%= f.submit "+ Add", class: "btn btn-primary btn-sm" %>
+          <% end %>
+        </div>
+        <div style="padding:14px 16px;display:flex;flex-wrap:wrap;gap:8px">
+          <% @payment_modes.each do |pm| %>
+            <span class="pill-tag" style="padding:5px 10px">
+              <%= pm.name %> (<%= @mode_counts[pm.id] || 0 %>)
+              <%= button_to "×", payment_mode_path(pm), method: :delete, style: "margin-left:4px;color:var(--expense);font-weight:800", title: "Remove/Archive" %>
+            </span>
+          <% end %>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,133 @@
+<div class="page-shell">
+  <div class="page-header">
+    <div>
+      <h1>Banks &amp; Bank Accounts</h1>
+      <p class="help-text" style="margin:4px 0 0">Every active bank account gets its own styled sheet tab inside your Google Drive <code>.xlsx</code> workbook.</p>
+    </div>
+    <%= link_to "← Dashboard", root_path, class: "btn btn-secondary btn-sm" %>
+  </div>
+
+  <!-- Add New Bank Account Form -->
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-head"><h2 class="card-title">Add Bank Account</h2></div>
+    <div class="card-body">
+      <%= form_with model: BankAccount.new, url: bank_accounts_path, local: true do |f| %>
+        <div class="inline-form-grid">
+          <div class="field">
+            <%= f.label :bank_id, "Bank" %>
+            <%= f.collection_select :bank_id, @banks, :id, :name, {}, required: true %>
+          </div>
+          <div class="field">
+            <%= f.label :name, "Account Name" %>
+            <%= f.text_field :name, placeholder: "e.g. HDFC Salary, SBI Joint", required: true %>
+          </div>
+          <div class="field">
+            <%= f.label :account_type, "Type" %>
+            <%= f.select :account_type, BankAccount::ACCOUNT_TYPES %>
+          </div>
+          <div class="field">
+            <%= f.label :account_number_last4, "Last 4 Digits" %>
+            <%= f.text_field :account_number_last4, maxlength: 4, placeholder: "1234" %>
+          </div>
+          <div class="field">
+            <%= f.label :opening_balance, "Opening Bal (₹)" %>
+            <%= f.number_field :opening_balance, step: 0.01, value: 0 %>
+          </div>
+          <div class="field">
+            <%= f.label :sheet_name, "Excel Tab (≤31 chars)" %>
+            <%= f.text_field :sheet_name, maxlength: 31, placeholder: "Auto from name" %>
+          </div>
+          <div class="field">
+            <%= f.label :color_hex, "Color" %>
+            <%= f.color_field :color_hex, value: "#2563eb" %>
+          </div>
+          <div>
+            <%= f.submit "+ Add Account", class: "btn btn-income", style: "width:100%" %>
+          </div>
+        </div>
+      <% end %>
+    </div>
+  </div>
+
+  <!-- Existing Bank Accounts -->
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-head"><h2 class="card-title">Your Bank Accounts (<%= @bank_accounts.size %>)</h2></div>
+    <div>
+      <% @bank_accounts.each do |acct| %>
+        <% t = @totals[acct.id] %>
+        <div class="mgmt-row" style="<%= 'opacity:0.6' unless acct.active? %>">
+          <div class="mgmt-meta">
+            <span class="color-swatch" style="background:<%= acct.color_hex %>"></span>
+            <div>
+              <div style="font-weight:750;font-size:14.5px">
+                <%= acct.display_label %>
+                <span class="pill-tag" style="margin-left:6px"><%= acct.bank.name %></span>
+                <span class="pill-tag"><%= acct.account_type %></span>
+                <% unless acct.active? %><span class="status-chip archived">Archived</span><% end %>
+              </div>
+              <div class="mgmt-sub tabular">
+                Sheet: <code><%= acct.sheet_name %></code> · Open <%= format_inr(acct.opening_balance) %> · +<%= format_short_inr(t[:income]) %> · −<%= format_short_inr(t[:expense]) %> · <%= t[:count] %> txn
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <div class="tabular" style="font-weight:800;font-size:16px"><%= format_inr(t[:balance]) %></div>
+            <%= form_with model: acct, url: bank_account_path(acct), method: :patch, local: true, style: "display:inline-flex;gap:6px;align-items:center" do |f| %>
+              <%= f.number_field :opening_balance, step: 0.01, class: "filter-select tabular", style: "width:110px;height:32px;text-align:right", title: "Update opening balance" %>
+              <%= f.submit "Set Open", class: "btn btn-secondary btn-sm" %>
+            <% end %>
+            <%= button_to (t[:count] > 0 ? (acct.active? ? "Archive" : "Restore") : "Delete"), bank_account_path(acct), method: :delete, class: "btn btn-danger btn-sm", data: { turbo_confirm: "Are you sure?" } %>
+          </div>
+        </div>
+      <% end %>
+    </div>
+  </div>
+
+  <!-- Manage Banks Table -->
+  <div class="card">
+    <div class="card-head"><h2 class="card-title">Banks Directory (<%= @banks.size %>)</h2></div>
+    <div class="card-body">
+      <%= form_with model: Bank.new, url: banks_path, local: true, style: "margin-bottom:14px" do |f| %>
+        <div class="inline-form-grid">
+          <div class="field">
+            <%= f.label :name, "Bank Short Name" %>
+            <%= f.text_field :name, placeholder: "e.g. ICICI, Axis, Kotak", required: true %>
+          </div>
+          <div class="field">
+            <%= f.label :full_name, "Full Name" %>
+            <%= f.text_field :full_name, placeholder: "e.g. ICICI Bank Ltd" %>
+          </div>
+          <div class="field">
+            <%= f.label :short_code, "Code" %>
+            <%= f.text_field :short_code, placeholder: "e.g. ICICI" %>
+          </div>
+          <div class="field">
+            <%= f.label :color_hex, "Color" %>
+            <%= f.color_field :color_hex, value: "#ea580c" %>
+          </div>
+          <div>
+            <%= f.submit "+ Add Bank", class: "btn btn-primary", style: "width:100%" %>
+          </div>
+        </div>
+      <% end %>
+
+      <div style="border-top:1px solid var(--border);margin:0 -18px -16px">
+        <% @banks.each do |b| %>
+          <div class="mgmt-row">
+            <div class="mgmt-meta">
+              <span class="color-swatch" style="background:<%= b.color_hex %>"></span>
+              <div>
+                <strong><%= b.name %></strong>
+                <span class="mgmt-sub" style="margin-left:8px"><%= b.full_name %> (<%= b.bank_accounts.size %> account<%= b.bank_accounts.size == 1 ? "" : "s" %>)</span>
+              </div>
+            </div>
+            <% if b.bank_accounts.empty? %>
+              <%= button_to "Delete", bank_path(b), method: :delete, class: "btn btn-danger btn-sm" %>
+            <% end %>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </div>
+</div>

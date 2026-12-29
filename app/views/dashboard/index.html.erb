@@ -1,51 +1,32 @@
-<% if @conflict %>
-  <div class="banner warning">
-    <div>Your <code>.xlsx</code> on Google Drive was updated elsewhere. Pull the latest version first so edits aren't overwritten.</div>
-    <div style="display:flex;gap:8px">
-      <%= button_to "Pull Latest", refresh_drive_path(bank: @active_bank, month: @selected_month), method: :post, class: "btn btn-primary btn-sm" %>
-    </div>
-  </div>
-<% end %>
-
-<% if @ds.mode == "drive" && @ds.read_only_sheet? %>
-  <div class="banner info">
-    <div>"<%= @ds.drive_file_name %>" is a native Google Sheet (read-only). Download as <code>.xlsx</code> or link a native <code>.xlsx</code> file on Drive for 2-way sync.</div>
-    <%= link_to "Download .xlsx", download_workbook_path, class: "btn btn-secondary btn-sm" %>
-  </div>
-<% end %>
-
-<% @warnings.each do |w| %>
-  <div class="banner info"><div><%= w %></div></div>
-<% end %>
-
-<!-- Bank Tabs & Controls -->
+<!-- Bank Account Tabs & Controls -->
 <div class="workspace-header">
   <nav class="bank-tabs" aria-label="Bank accounts">
-    <%= link_to root_path(bank: "ALL", month: @selected_month, donut: @donut_type), class: "bank-tab #{@active_bank == 'ALL' ? 'active' : ''}" do %>
-      <span class="bank-dot" style="background:#059669"></span>All Banks
+    <%= link_to root_path(account_id: "all", month: @selected_month, donut: @donut_type), class: "bank-tab #{@active_account_id == 'all' ? 'active' : ''}" do %>
+      <span class="bank-dot" style="background:#059669"></span>All Accounts
     <% end %>
-    <% SpendVibeConstants::BANKS.each do |b| %>
-      <%= link_to root_path(bank: b[:id], month: @selected_month, donut: @donut_type), class: "bank-tab #{@active_bank == b[:id] ? 'active' : ''}" do %>
-        <span class="bank-dot" style="background:<%= b[:color] %>"></span><%= b[:name] %>
+    <% @bank_accounts.each do |acct| %>
+      <%= link_to root_path(account_id: acct.id, month: @selected_month, donut: @donut_type), class: "bank-tab #{@active_account_id == acct.id.to_s ? 'active' : ''}" do %>
+        <span class="bank-dot" style="background:<%= acct.color_hex %>"></span><%= acct.name %>
       <% end %>
     <% end %>
+    <%= link_to "+ Account", bank_accounts_path, class: "bank-tab", style: "color:var(--accent)" %>
   </nav>
 
   <div class="header-right-controls">
     <div class="month-picker">
-      <%= link_to root_path(bank: @active_bank, month: @prev_month, donut: @donut_type), title: "Previous month", aria: { label: "Previous month" } do %>
+      <%= link_to root_path(account_id: @active_account_id, month: @prev_month, donut: @donut_type), title: "Previous month" do %>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
       <% end %>
       <span class="month-label"><%= SpendVibeConstants.month_label(@selected_month) %></span>
-      <%= link_to root_path(bank: @active_bank, month: @next_month, donut: @donut_type), title: "Next month", aria: { label: "Next month" } do %>
+      <%= link_to root_path(account_id: @active_account_id, month: @next_month, donut: @donut_type), title: "Next month" do %>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
       <% end %>
-      <%= link_to "All", root_path(bank: @active_bank, month: (@selected_month == "all" ? SpendVibeConstants.current_month_key : "all"), donut: @donut_type), class: "month-all-btn #{@selected_month == 'all' ? 'active' : ''}" %>
+      <%= link_to "All", root_path(account_id: @active_account_id, month: (@selected_month == "all" ? SpendVibeConstants.current_month_key : "all"), donut: @donut_type), class: "month-all-btn #{@selected_month == 'all' ? 'active' : ''}" %>
     </div>
 
     <div class="cta-group">
-      <button type="button" class="btn btn-income" onclick="openAddTx('Income')">+ Add Income</button>
-      <button type="button" class="btn btn-expense" onclick="openAddTx('Expense')">− Add Expense</button>
+      <button type="button" class="btn btn-income" onclick="openAddTx('income')">+ Add Income</button>
+      <button type="button" class="btn btn-expense" onclick="openAddTx('expense')">− Add Expense</button>
     </div>
   </div>
 </div>
@@ -54,11 +35,11 @@
 <div class="kpi-grid">
   <div class="kpi-card">
     <div class="kpi-top">
-      <span class="kpi-label"><%= @active_bank == "ALL" ? "Total Balance" : "Closing Balance" %></span>
-      <button type="button" class="kpi-edit-link" onclick="openModal('openingModal')">Opening</button>
+      <span class="kpi-label"><%= @active_account ? "Closing Balance" : "Total Balance" %></span>
+      <%= link_to "Manage", bank_accounts_path, class: "kpi-edit-link" %>
     </div>
     <div class="kpi-value tabular"><%= format_inr(@kpi_closing) %></div>
-    <div class="kpi-sub tabular"><%= @active_bank == "ALL" ? "All 3 Banks" : @active_bank %> · Open <%= format_short_inr(@kpi_opening) %></div>
+    <div class="kpi-sub tabular"><%= @active_account ? @active_account.display_label : "#{@bank_accounts.size} Active Accounts" %> · Open <%= format_short_inr(@kpi_opening) %></div>
   </div>
 
   <div class="kpi-card">
@@ -80,21 +61,21 @@
   </div>
 </div>
 
-<!-- Bank Mini Strip (on All Banks) -->
-<% if @active_bank == "ALL" %>
+<!-- Bank Account Mini Cards -->
+<% if @active_account_id == "all" && @bank_accounts.any? %>
   <div class="bank-strip">
-    <% SpendVibeConstants::BANKS.each do |bank| %>
-      <% t = @bank_totals[bank[:id]] %>
-      <%= link_to root_path(bank: bank[:id], month: @selected_month, donut: @donut_type), class: "bank-card" do %>
+    <% @bank_accounts.each do |acct| %>
+      <% t = @account_totals[acct.id] %>
+      <%= link_to root_path(account_id: acct.id, month: @selected_month, donut: @donut_type), class: "bank-card" do %>
         <div class="bank-card-head">
-          <span class="bank-card-name"><span class="bank-dot" style="background:<%= bank[:color] %>"></span><%= bank[:name] %></span>
-          <span class="pill-tag"><%= t[:count] %> row<%= t[:count] == 1 ? "" : "s" %></span>
+          <span class="bank-card-name"><span class="bank-dot" style="background:<%= acct.color_hex %>"></span><%= acct.display_label %></span>
+          <span class="pill-tag"><%= acct.account_type %></span>
         </div>
         <div class="bank-card-bal tabular"><%= format_inr(t[:closing]) %></div>
         <div class="bank-card-meta tabular">
           <span style="color:var(--income)">+<%= format_short_inr(t[:income]) %></span>
           <span style="color:var(--expense)">-<%= format_short_inr(t[:expense]) %></span>
-          <span>Open <%= format_short_inr(t[:opening]) %></span>
+          <span><%= t[:count] %> row<%= t[:count] == 1 ? "" : "s" %></span>
         </div>
       <% end %>
     <% end %>
@@ -118,28 +99,52 @@
     <div class="card-head">
       <h2 class="card-title">By Category</h2>
       <div class="seg-toggle">
-        <%= link_to "Expense", root_path(bank: @active_bank, month: @selected_month, donut: "Expense", q: @search, type: @type_filter, category: @category_filter), class: (@donut_type == "Expense" ? "active" : "") %>
-        <%= link_to "Income", root_path(bank: @active_bank, month: @selected_month, donut: "Income", q: @search, type: @type_filter, category: @category_filter), class: (@donut_type == "Income" ? "active" : "") %>
+        <%= link_to "Expense", root_path(account_id: @active_account_id, month: @selected_month, donut: "expense", q: @search, type: @type_filter, category: @category_filter), class: (@donut_type == "expense" ? "active" : "") %>
+        <%= link_to "Income", root_path(account_id: @active_account_id, month: @selected_month, donut: "income", q: @search, type: @type_filter, category: @category_filter), class: (@donut_type == "income" ? "active" : "") %>
       </div>
     </div>
-    <div class="card-body"><%= category_donut_svg(@donut_stats, @donut_type) %></div>
+    <div class="card-body"><%= category_donut_svg(@donut_stats, @donut_type.capitalize) %></div>
   </div>
 </div>
+
+<!-- Monthly Budgets Progress (if any budgets are set on Expense Types) -->
+<% if @budget_rows.any? %>
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-head">
+      <h2 class="card-title">Monthly Budgets — <%= SpendVibeConstants.month_label(@selected_month) %></h2>
+      <%= link_to "Edit Budgets", categories_path, class: "btn btn-secondary btn-sm" %>
+    </div>
+    <div class="card-body">
+      <div class="budget-grid">
+        <% @budget_rows.each do |b| %>
+          <% fill_cls = b[:pct] > 100 ? "over" : (b[:pct] >= 80 ? "warn" : "") %>
+          <div class="budget-item">
+            <div class="budget-top">
+              <span style="display:inline-flex;align-items:center;gap:6px"><span class="bank-dot" style="background:<%= b[:type].color_hex %>"></span><%= b[:type].name %></span>
+              <span class="tabular" style="font-size:12px;color:var(--text-secondary)"><%= format_short_inr(b[:spent]) %> / <%= format_short_inr(b[:budget]) %> (<%= b[:pct] %>%)</span>
+            </div>
+            <div class="budget-bar"><div class="budget-fill <%= fill_cls %>" style="width:<%= [ b[:pct], 100 ].min %>%"></div></div>
+          </div>
+        <% end %>
+      </div>
+    </div>
+  </div>
+<% end %>
 
 <!-- Ledger Card -->
 <div class="card">
   <div class="card-head">
-    <h2 class="card-title"><%= @active_bank == "ALL" ? "Transactions (#{@filtered_transactions.size})" : "#{@active_bank} Sheet (#{@filtered_transactions.size})" %></h2>
+    <h2 class="card-title"><%= @active_account ? "#{@active_account.name} Sheet (#{@filtered_txs.size})" : "Transactions (#{@filtered_txs.size})" %></h2>
 
     <%= form_with url: root_path, method: :get, local: true, class: "ledger-tools" do %>
-      <input type="hidden" name="bank" value="<%= @active_bank %>">
+      <input type="hidden" name="account_id" value="<%= @active_account_id %>">
       <input type="hidden" name="month" value="<%= @selected_month %>">
       <input type="hidden" name="donut" value="<%= @donut_type %>">
-      <input type="search" name="q" value="<%= @search %>" class="search-input" placeholder="Search description, note...">
+      <input type="search" name="q" value="<%= @search %>" class="search-input" placeholder="Search description, ref, note...">
       <select name="type" class="filter-select" onchange="this.form.submit()">
         <option value="all" <%= "selected" if @type_filter == "all" %>>All Types</option>
-        <option value="Income" <%= "selected" if @type_filter == "Income" %>>Income</option>
-        <option value="Expense" <%= "selected" if @type_filter == "Expense" %>>Expense</option>
+        <option value="income" <%= "selected" if @type_filter == "income" %>>Income</option>
+        <option value="expense" <%= "selected" if @type_filter == "expense" %>>Expense</option>
       </select>
       <select name="category" class="filter-select" onchange="this.form.submit()">
         <option value="all">All Categories</option>
@@ -147,23 +152,23 @@
           <option value="<%= cat %>" <%= "selected" if @category_filter == cat %>><%= cat %></option>
         <% end %>
       </select>
-      <%= link_to new_import_path(bank: (@active_bank == "ALL" ? "SBI" : @active_bank)), class: "btn btn-secondary btn-sm" do %>
+      <%= link_to new_import_path(account_id: @active_account&.id), class: "btn btn-secondary btn-sm" do %>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
         Import Statement
       <% end %>
     <% end %>
   </div>
 
-  <% if @filtered_transactions.empty? %>
+  <% if @filtered_txs.empty? %>
     <div class="empty-state">
-      <h4>No entries match this view</h4>
-      <p><%= @all_transactions.empty? ? "Add your first income or expense, or upload a bank statement." : "Try switching months or clearing filters." %></p>
+      <h4>No transactions found</h4>
+      <p>Add an income/expense or upload a bank statement (.xlsx / .csv).</p>
       <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
-        <button type="button" class="btn btn-income btn-sm" onclick="openAddTx('Income')">+ Add Income</button>
-        <button type="button" class="btn btn-expense btn-sm" onclick="openAddTx('Expense')">− Add Expense</button>
-        <%= link_to "Import .xlsx / CSV", new_import_path, class: "btn btn-secondary btn-sm" %>
-        <% if @selected_month != "all" && @all_transactions.any? %>
-          <%= link_to "Show All Months", root_path(bank: @active_bank, month: "all"), class: "btn btn-secondary btn-sm" %>
+        <button type="button" class="btn btn-income btn-sm" onclick="openAddTx('income')">+ Add Income</button>
+        <button type="button" class="btn btn-expense btn-sm" onclick="openAddTx('expense')">− Add Expense</button>
+        <%= link_to "Import Statement", new_import_path, class: "btn btn-secondary btn-sm" %>
+        <% if @selected_month != "all" %>
+          <%= link_to "Show All Months", root_path(account_id: @active_account_id, month: "all"), class: "btn btn-secondary btn-sm" %>
         <% end %>
       </div>
     </div>
@@ -173,37 +178,45 @@
         <thead>
           <tr>
             <th>Date</th>
-            <% if @active_bank == "ALL" %><th>Bank</th><% end %>
+            <% unless @active_account %><th>Account</th><% end %>
             <th>Description</th>
             <th>Category</th>
             <th>Mode</th>
             <th class="num">Income (₹)</th>
             <th class="num">Expense (₹)</th>
             <th class="num">Balance (₹)</th>
+            <th>Sync</th>
             <th class="num">Edit</th>
           </tr>
         </thead>
         <tbody>
-          <% @filtered_transactions.each do |tx| %>
-            <% is_inc = tx[:type] == "Income" %>
-            <% bank = SpendVibeConstants::BANK_MAP[tx[:bank]] || { color: "#64748b", name: tx[:bank] } %>
-            <% bal = @running_balances[tx[:id]] || 0.0 %>
+          <% @filtered_txs.each do |tx| %>
+            <% is_inc = tx.income? %>
+            <% bal = @running_balances[tx.id] || 0 %>
             <tr>
-              <td class="tabular" style="white-space:nowrap"><%= Date.parse(tx[:date]).strftime("%d %b %Y") rescue tx[:date] %></td>
-              <% if @active_bank == "ALL" %>
-                <td><span class="pill-tag"><span class="bank-dot" style="background:<%= bank[:color] %>"></span><%= bank[:name] %></span></td>
+              <td class="tabular" style="white-space:nowrap"><%= tx.tx_date.strftime("%d %b %Y") %></td>
+              <% unless @active_account %>
+                <td><span class="pill-tag"><span class="bank-dot" style="background:<%= tx.bank_account.color_hex %>"></span><%= tx.bank_account.name %></span></td>
               <% end %>
               <td>
-                <div class="tx-desc"><%= tx[:description] %></div>
-                <% if tx[:notes].present? %><div class="tx-note"><%= tx[:notes] %></div><% end %>
+                <div class="tx-desc"><%= tx.description %></div>
+                <% sub = [ tx.reference_no.presence, tx.notes.presence ].compact.join(" · ") %>
+                <% if sub.present? %><div class="tx-note"><%= sub %></div><% end %>
               </td>
-              <td><span class="pill-tag"><%= tx[:category] %></span></td>
-              <td style="color:var(--text-muted);white-space:nowrap"><%= tx[:mode] %></td>
-              <td class="num tabular <%= is_inc ? 'amount-income' : '' %>"><%= is_inc ? format_inr(tx[:amount]) : "—" %></td>
-              <td class="num tabular <%= !is_inc ? 'amount-expense' : '' %>"><%= !is_inc ? format_inr(tx[:amount]) : "—" %></td>
+              <td><span class="pill-tag"><span class="bank-dot" style="background:<%= tx.category_color %>;width:6px;height:6px"></span><%= tx.category_name %></span></td>
+              <td style="color:var(--text-muted);white-space:nowrap"><%= tx.mode_name %></td>
+              <td class="num tabular <%= is_inc ? 'amount-income' : '' %>"><%= is_inc ? format_inr(tx.amount) : "—" %></td>
+              <td class="num tabular <%= !is_inc ? 'amount-expense' : '' %>"><%= !is_inc ? format_inr(tx.amount) : "—" %></td>
               <td class="num tabular" style="font-weight:700"><%= format_inr(bal) %></td>
+              <td>
+                <% if tx.synced? %>
+                  <span class="status-chip success">Synced</span>
+                <% else %>
+                  <span class="status-chip pending">Pending</span>
+                <% end %>
+              </td>
               <td class="num">
-                <button type="button" class="icon-btn" style="width:30px;height:30px" data-tx="<%= tx.to_json %>" onclick="openEditTx(JSON.parse(this.dataset.tx))" title="Edit entry" aria-label="Edit entry">
+                <button type="button" class="icon-btn" style="width:30px;height:30px" data-tx="<%= tx.as_modal_json.to_json %>" onclick="openEditTx(JSON.parse(this.dataset.tx))" aria-label="Edit entry">
                   <svg style="width:14px;height:14px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
                 </button>
               </td>
@@ -214,23 +227,23 @@
     </div>
 
     <div class="tx-mobile-list">
-      <% @filtered_transactions.each do |tx| %>
-        <% is_inc = tx[:type] == "Income" %>
-        <% bank = SpendVibeConstants::BANK_MAP[tx[:bank]] || { color: "#64748b", name: tx[:bank] } %>
-        <% bal = @running_balances[tx[:id]] || 0.0 %>
-        <button type="button" class="tx-mobile-item" data-tx="<%= tx.to_json %>" onclick="openEditTx(JSON.parse(this.dataset.tx))">
+      <% @filtered_txs.each do |tx| %>
+        <% is_inc = tx.income? %>
+        <% bal = @running_balances[tx.id] || 0 %>
+        <button type="button" class="tx-mobile-item" data-tx="<%= tx.as_modal_json.to_json %>" onclick="openEditTx(JSON.parse(this.dataset.tx))">
           <div class="tx-mobile-left">
-            <div class="tx-mobile-title"><%= tx[:description] %></div>
+            <div class="tx-mobile-title"><%= tx.description %></div>
             <div class="tx-mobile-meta">
-              <span><%= Date.parse(tx[:date]).strftime("%d %b") rescue tx[:date] %></span>
+              <span><%= tx.tx_date.strftime("%d %b") %></span>
               <span>•</span>
-              <span style="display:inline-flex;align-items:center;gap:4px"><span class="bank-dot" style="background:<%= bank[:color] %>;width:6px;height:6px"></span><%= bank[:name] %></span>
+              <span><%= tx.bank_account.name %></span>
               <span>•</span>
-              <span><%= tx[:category] %></span>
+              <span><%= tx.category_name %></span>
+              <% unless tx.synced? %><span class="status-chip pending" style="padding:1px 6px;font-size:10px">Pending</span><% end %>
             </div>
           </div>
           <div class="tx-mobile-right">
-            <div class="tx-mobile-amount tabular <%= is_inc ? 'amount-income' : 'amount-expense' %>"><%= is_inc ? "+" : "−" %><%= format_inr(tx[:amount]) %></div>
+            <div class="tx-mobile-amount tabular <%= is_inc ? 'amount-income' : 'amount-expense' %>"><%= is_inc ? "+" : "−" %><%= format_inr(tx.amount) %></div>
             <div class="tx-mobile-bal tabular">Bal <%= format_short_inr(bal) %></div>
           </div>
         </button>
@@ -241,33 +254,28 @@
 
 <footer class="app-footer">
   <div>
-    <% if @ds.mode == "drive" %>
-      Drive: <code><%= @ds.drive_file_name %></code>
-      <% if @ds.last_synced_at %> · Synced <%= @ds.last_synced_at.in_time_zone("Asia/Kolkata").strftime("%I:%M %p") %><% end %>
-    <% else %>
-      Local: <code><%= @ds.local_file_name %></code>
-    <% end %>
-    · <code>0 stored expense data</code>
+    Database: <code>PostgreSQL</code>
+    · Unsynced changes: <code><%= pending_sync_count %></code>
+    <% if @ds.last_synced_at %> · Last Drive sync: <%= @ds.last_synced_at.in_time_zone("Asia/Kolkata").strftime("%d %b, %I:%M %p") %><% end %>
   </div>
   <div class="footer-links">
-    <button type="button" class="footer-link" onclick="openModal('openingModal')">Opening Balances</button>
-    <%= link_to "Upload Statement", new_import_path, class: "footer-link" %>
+    <%= link_to "Accounts & Banks", bank_accounts_path, class: "footer-link" %>
+    <%= link_to "Categories & Budgets", categories_path, class: "footer-link" %>
+    <%= link_to "Sync Center", sync_path, class: "footer-link" %>
     <%= link_to "Download .xlsx", download_workbook_path, class: "footer-link" %>
-    <%= link_to "Google Drive Settings", drive_settings_path, class: "footer-link" %>
   </div>
 </footer>
 
-<!-- Sticky Mobile Action Bar -->
 <div class="mobile-fab-bar">
-  <button type="button" class="btn btn-income" onclick="openAddTx('Income')">+ Income</button>
-  <button type="button" class="btn btn-expense" onclick="openAddTx('Expense')">− Expense</button>
+  <button type="button" class="btn btn-income" onclick="openAddTx('income')">+ Income</button>
+  <button type="button" class="btn btn-expense" onclick="openAddTx('expense')">− Expense</button>
 </div>
 
 <!-- Add / Edit Transaction Modal -->
 <div id="txModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
   <div class="modal-panel">
     <div class="modal-head">
-      <h3 id="txModalTitle">Add Entry</h3>
+      <h3 id="txModalTitle">Add Transaction</h3>
       <button class="icon-btn" type="button" data-close-modal="txModal" aria-label="Close">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
@@ -276,14 +284,14 @@
     <form id="txForm" action="<%= transactions_path %>" method="post">
       <%= hidden_field_tag :authenticity_token, form_authenticity_token %>
       <input type="hidden" name="_method" id="txMethodInput" value="post">
-      <input type="hidden" name="type" id="txTypeInput" value="Expense">
-      <input type="hidden" name="return_bank" value="<%= @active_bank %>">
+      <input type="hidden" name="tx_type" id="txTypeInput" value="expense">
+      <input type="hidden" name="return_account_id" value="<%= @active_account_id %>">
       <input type="hidden" name="return_month" value="<%= @selected_month %>">
 
       <div class="modal-body">
         <div class="type-switch">
-          <button type="button" id="txBtnIncome" onclick="setTxType('Income')">Income (+)</button>
-          <button type="button" id="txBtnExpense" onclick="setTxType('Expense')">Expense (−)</button>
+          <button type="button" id="txBtnIncome" onclick="setTxType('income')">Income (+)</button>
+          <button type="button" id="txBtnExpense" onclick="setTxType('expense')">Expense (−)</button>
         </div>
 
         <div class="form-grid">
@@ -292,36 +300,53 @@
             <input id="txAmount" name="amount" class="amount-input tabular" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="0.00" required>
           </div>
           <div class="field">
-            <label for="txBank">Bank Account (Sheet)</label>
-            <select id="txBank" name="bank" required>
-              <% SpendVibeConstants::BANKS.each do |b| %>
-                <option value="<%= b[:id] %>" <%= "selected" if @active_bank == b[:id] %>><%= b[:name] %> (<%= b[:full_name] %>)</option>
+            <label for="txAccount">Bank Account</label>
+            <select id="txAccount" name="bank_account_id" required>
+              <% @bank_accounts.each do |acct| %>
+                <option value="<%= acct.id %>"><%= acct.display_label %> [<%= acct.bank.name %>]</option>
               <% end %>
             </select>
           </div>
           <div class="field">
             <label for="txDate">Date</label>
-            <input id="txDate" name="date" type="date" value="<%= Date.current.strftime('%Y-%m-%d') %>" required>
+            <input id="txDate" name="tx_date" type="date" value="<%= Date.current.strftime('%Y-%m-%d') %>" required>
           </div>
-          <div class="field">
-            <label for="txCategory">Category</label>
-            <select id="txCategory" name="category" required></select>
+          <div class="field" id="txIncomeCatWrap">
+            <label for="txIncomeType">Income Type</label>
+            <select id="txIncomeType" name="income_type_id">
+              <% @income_types.each do |it| %>
+                <option value="<%= it.id %>"><%= it.name %></option>
+              <% end %>
+            </select>
+          </div>
+          <div class="field" id="txExpenseCatWrap">
+            <label for="txExpenseType">Expense Type</label>
+            <select id="txExpenseType" name="expense_type_id">
+              <% @expense_types.each do |et| %>
+                <option value="<%= et.id %>"><%= et.name %></option>
+              <% end %>
+            </select>
           </div>
           <div class="field">
             <label for="txMode">Payment Mode</label>
-            <select id="txMode" name="mode">
-              <% SpendVibeConstants::PAYMENT_MODES.each do |m| %>
-                <option value="<%= m %>"><%= m %></option>
+            <select id="txMode" name="payment_mode_id">
+              <option value="">—</option>
+              <% @payment_modes.each do |pm| %>
+                <option value="<%= pm.id %>"><%= pm.name %></option>
               <% end %>
             </select>
           </div>
           <div class="field full">
             <label for="txDesc">Description</label>
-            <input id="txDesc" name="description" type="text" maxlength="140" placeholder="e.g. Salary, Groceries, Electricity bill" required>
+            <input id="txDesc" name="description" type="text" maxlength="180" placeholder="e.g. Salary, Groceries, Electricity bill" required>
           </div>
-          <div class="field full">
+          <div class="field">
+            <label for="txRef">Ref / UTR (optional)</label>
+            <input id="txRef" name="reference_no" type="text" maxlength="100" placeholder="UPI ref or cheque #">
+          </div>
+          <div class="field">
             <label for="txNotes">Notes (optional)</label>
-            <textarea id="txNotes" name="notes" rows="2" maxlength="300" placeholder="Reference ID, bill month, or reminder"></textarea>
+            <input id="txNotes" name="notes" type="text" maxlength="300" placeholder="Any reminder">
           </div>
         </div>
       </div>
@@ -330,7 +355,7 @@
         <button id="txDeleteTrigger" type="button" class="btn btn-danger hidden" onclick="submitDeleteTx()">Delete</button>
         <div class="modal-foot-right">
           <button class="btn btn-secondary" type="button" data-close-modal="txModal">Cancel</button>
-          <button id="txSaveBtn" class="btn btn-expense" type="submit">Save &amp; Sync</button>
+          <button id="txSaveBtn" class="btn btn-expense" type="submit">Save Entry</button>
         </div>
       </div>
     </form>
@@ -338,101 +363,64 @@
     <form id="txDeleteForm" method="post" class="hidden">
       <%= hidden_field_tag :authenticity_token, form_authenticity_token %>
       <input type="hidden" name="_method" value="delete">
-      <input type="hidden" name="return_bank" value="<%= @active_bank %>">
+      <input type="hidden" name="return_account_id" value="<%= @active_account_id %>">
       <input type="hidden" name="return_month" value="<%= @selected_month %>">
     </form>
   </div>
 </div>
 
-<!-- Opening Balances Modal -->
-<div id="openingModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-  <div class="modal-panel">
-    <div class="modal-head">
-      <h3>Bank Opening Balances</h3>
-      <button class="icon-btn" type="button" data-close-modal="openingModal" aria-label="Close">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-      </button>
-    </div>
-    <%= form_with url: opening_balances_path, method: :patch, local: true do %>
-      <input type="hidden" name="return_bank" value="<%= @active_bank %>">
-      <input type="hidden" name="return_month" value="<%= @selected_month %>">
-      <div class="modal-body">
-        <p class="help-text" style="margin:0">Stored in cell <code>A4</code> of each bank sheet inside your <code>.xlsx</code> workbook.</p>
-        <div class="opening-list">
-          <% SpendVibeConstants::BANKS.each do |b| %>
-            <div class="opening-row">
-              <label class="opening-row-label" for="open_<%= b[:id].parameterize %>">
-                <span class="bank-dot" style="background:<%= b[:color] %>"></span><%= b[:name] %>
-              </label>
-              <input id="open_<%= b[:id].parameterize %>" name="opening_balances[<%= b[:id] %>]" class="tabular" type="number" step="0.01" inputmode="decimal" value="<%= @opening_balances[b[:id]] || 0 %>">
-            </div>
-          <% end %>
-        </div>
-      </div>
-      <div class="modal-foot">
-        <div class="modal-foot-right">
-          <button class="btn btn-secondary" type="button" data-close-modal="openingModal">Cancel</button>
-          <button class="btn btn-primary" type="submit">Save Balances</button>
-        </div>
-      </div>
-    <% end %>
-  </div>
-</div>
-
 <script>
-  function fillCategories(type, selected) {
-    const sel = document.getElementById("txCategory");
-    const list = (window.SPENDVIBE_CATS && window.SPENDVIBE_CATS[type]) || [];
-    const opts = selected && !list.includes(selected) ? [selected, ...list] : list;
-    sel.innerHTML = opts.map(c => `<option value="${c.replace(/"/g, '&quot;')}" ${c === selected ? 'selected' : ''}>${c}</option>`).join("");
-  }
-
-  function setTxType(type, selectedCat) {
+  function setTxType(type) {
+    const isInc = type === "income";
     document.getElementById("txTypeInput").value = type;
-    document.getElementById("txBtnIncome").className = type === "Income" ? "active-income" : "";
-    document.getElementById("txBtnExpense").className = type === "Expense" ? "active-expense" : "";
-    document.getElementById("txSaveBtn").className = "btn " + (type === "Income" ? "btn-income" : "btn-expense");
-    fillCategories(type, selectedCat || "");
+    document.getElementById("txBtnIncome").className = isInc ? "active-income" : "";
+    document.getElementById("txBtnExpense").className = isInc ? "" : "active-expense";
+    document.getElementById("txIncomeCatWrap").classList.toggle("hidden", !isInc);
+    document.getElementById("txExpenseCatWrap").classList.toggle("hidden", isInc);
+    document.getElementById("txSaveBtn").className = "btn " + (isInc ? "btn-income" : "btn-expense");
   }
 
   function openAddTx(type) {
-    const form = document.getElementById("txForm");
-    form.action = "<%= transactions_path %>";
+    document.getElementById("txForm").action = "<%= transactions_path %>";
     document.getElementById("txMethodInput").value = "post";
-    document.getElementById("txModalTitle").textContent = type === "Income" ? "Add Income" : "Add Expense";
+    document.getElementById("txModalTitle").textContent = type === "income" ? "Add Income" : "Add Expense";
     document.getElementById("txAmount").value = "";
-    document.getElementById("txBank").value = "<%= @active_bank == 'ALL' ? 'SBI' : @active_bank %>";
+    <% if @active_account %>
+      document.getElementById("txAccount").value = "<%= @active_account.id %>";
+    <% end %>
     document.getElementById("txDate").value = "<%= Date.current.strftime('%Y-%m-%d') %>";
-    document.getElementById("txMode").value = "UPI";
     document.getElementById("txDesc").value = "";
+    document.getElementById("txRef").value = "";
     document.getElementById("txNotes").value = "";
     document.getElementById("txDeleteTrigger").classList.add("hidden");
-    document.getElementById("txSaveBtn").textContent = "<%= @ds.mode == 'drive' ? 'Save & Sync' : 'Save Entry' %>";
+    document.getElementById("txSaveBtn").textContent = "Save Entry";
     setTxType(type);
     openModal("txModal");
     setTimeout(() => document.getElementById("txAmount").focus(), 60);
   }
 
   function openEditTx(tx) {
-    const form = document.getElementById("txForm");
-    form.action = "/transactions/" + encodeURIComponent(tx.id);
+    document.getElementById("txForm").action = "/transactions/" + tx.id;
     document.getElementById("txMethodInput").value = "patch";
-    document.getElementById("txDeleteForm").action = "/transactions/" + encodeURIComponent(tx.id);
+    document.getElementById("txDeleteForm").action = "/transactions/" + tx.id;
     document.getElementById("txModalTitle").textContent = "Edit Entry";
     document.getElementById("txAmount").value = tx.amount;
-    document.getElementById("txBank").value = tx.bank;
-    document.getElementById("txDate").value = tx.date;
-    document.getElementById("txMode").value = tx.mode || "UPI";
+    document.getElementById("txAccount").value = tx.bank_account_id;
+    document.getElementById("txDate").value = tx.tx_date;
+    if (tx.income_type_id) document.getElementById("txIncomeType").value = tx.income_type_id;
+    if (tx.expense_type_id) document.getElementById("txExpenseType").value = tx.expense_type_id;
+    document.getElementById("txMode").value = tx.payment_mode_id || "";
     document.getElementById("txDesc").value = tx.description || "";
+    document.getElementById("txRef").value = tx.reference_no || "";
     document.getElementById("txNotes").value = tx.notes || "";
     document.getElementById("txDeleteTrigger").classList.remove("hidden");
-    document.getElementById("txSaveBtn").textContent = "<%= @ds.mode == 'drive' ? 'Update & Sync' : 'Update Entry' %>";
-    setTxType(tx.type, tx.category);
+    document.getElementById("txSaveBtn").textContent = "Update Entry";
+    setTxType(tx.tx_type);
     openModal("txModal");
   }
 
   function submitDeleteTx() {
-    if (confirm("Delete this entry from your .xlsx workbook?")) {
+    if (confirm("Delete this entry from PostgreSQL?")) {
       document.getElementById("txDeleteForm").submit();
     }
   }

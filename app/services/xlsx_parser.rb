@@ -3,12 +3,13 @@
 require "roo"
 require "tempfile"
 
-# Flexible .xlsx parser using Roo.
-# Reads SpendVibe workbooks (Summary, SBI, HDFC, Janata Sahakari)
-# AND gracefully handles manual edits made in Excel or Google Sheets.
+# Reads any multi-sheet SpendVibe .xlsx workbook (including custom bank account sheets)
+# so Pull from Drive can cleanly merge into PostgreSQL.
 class XlsxParser
+  SKIP_SHEETS = %w[summary dashboard categories budgets overview].freeze
+
   def self.parse_binary(binary_bytes)
-    Tempfile.create([ "spendvibe_read_", ".xlsx" ], binmode: true) do |tf|
+    Tempfile.create([ "spendvibe_pull_", ".xlsx" ], binmode: true) do |tf|
       tf.write(binary_bytes)
       tf.flush
       parse_file(tf.path)
@@ -17,70 +18,41 @@ class XlsxParser
 
   def self.parse_file(path)
     xlsx = Roo::Spreadsheet.open(path, extension: :xlsx)
-    opening_balances = SpendVibeConstants::BANK_NAMES.index_with { 0.0 }
-    transactions = []
-    sheets_found = []
-    warnings = []
-    used_ids = Set.new
+    sheets = []
 
     xlsx.sheets.each do |sheet_name|
       clean_name = sheet_name.to_s.strip
-      next if %w[summary dashboard].include?(clean_name.downcase)
+      next if SKIP_SHEETS.include?(clean_name.downcase)
 
-      bank_id = SpendVibeConstants.match_bank_name(clean_name)
-      next unless bank_id
-
-      sheets_found << bank_id
       sheet = xlsx.sheet(sheet_name)
-      opening_balances[bank_id] = find_opening_balance(sheet)
+      next if sheet.last_row.to_i < 2
 
+      opening_balance = find_opening_balance(sheet)
       mapping = detect_header_mapping(sheet)
-      unless mapping
-        warnings << "Could not detect transaction headers in sheet '#{clean_name}'."
-        next
+      next unless mapping
+
+      rows = []
+      ((mapping[:header_row] + 1)..sheet.last_row.to_i).each do |r|
+        extracted = extract_row(sheet, r, mapping[:cols])
+        rows << extracted if extracted
       end
 
-      header_row = mapping[:header_row]
-      cols = mapping[:cols]
-
-      ((header_row + 1)..sheet.last_row.to_i).each do |r|
-        row_data = extract_row(sheet, r, cols)
-        next unless row_data
-
-        id = row_data[:id]
-        id = SpendVibeConstants.generate_id if id.blank? || used_ids.include?(id)
-        id = SpendVibeConstants.generate_id while used_ids.include?(id)
-        used_ids.add(id)
-
-        transactions << row_data.merge(
-          id: id,
-          bank: bank_id,
-          created_at: "#{row_data[:date]}T00:00:#{format('%02d', r % 60)}.000Z"
-        )
-      end
+      sheets << {
+        sheet_name: clean_name,
+        opening_balance: opening_balance,
+        rows: rows
+      }
     end
 
-    missing = SpendVibeConstants::BANK_NAMES - sheets_found
-    if missing.any? && sheets_found.any?
-      warnings << "Missing sheet(s): #{missing.join(', ')}. They will be added on next save."
-    end
-
-    {
-      opening_balances: opening_balances,
-      transactions: SpendVibeConstants.sort_transactions(transactions),
-      sheets_found: sheets_found,
-      warnings: warnings
-    }
+    { sheets: sheets }
   end
 
   def self.find_opening_balance(sheet)
     last_scan = [ 10, sheet.last_row.to_i ].min
     (1..last_scan).each do |r|
-      last_col = [ 12, sheet.last_column.to_i ].min
-      (1..last_col).each do |c|
+      (1..[ 12, sheet.last_column.to_i ].min).each do |c|
         txt = sheet.cell(r, c).to_s.strip.downcase
         next unless txt == "opening balance" || txt.start_with?("opening bal")
-
         below = r + 1 <= sheet.last_row.to_i ? sheet.cell(r + 1, c) : nil
         right = c + 1 <= sheet.last_column.to_i ? sheet.cell(r, c + 1) : nil
         if below.present? && below.to_s.strip.downcase != "opening balance"
@@ -125,12 +97,8 @@ class XlsxParser
           cols[:notes] = c
         end
       end
-
-      has_date = cols[:date].present?
-      has_money = cols[:income].present? || cols[:expense].present? || cols[:amount].present?
-      return { header_row: r, cols: cols } if has_date && has_money
+      return { header_row: r, cols: cols } if cols[:date] && (cols[:income] || cols[:expense] || cols[:amount])
     end
-
     nil
   end
 
@@ -138,62 +106,41 @@ class XlsxParser
     raw_desc = cols[:description] ? sheet.cell(r, cols[:description]).to_s.strip : ""
     raw_cat = cols[:category] ? sheet.cell(r, cols[:category]).to_s.strip : ""
     raw_type = cols[:type] ? sheet.cell(r, cols[:type]).to_s.strip : ""
-    raw_mode = cols[:mode] ? sheet.cell(r, cols[:mode]).to_s.strip : ""
-    raw_notes = cols[:notes] ? sheet.cell(r, cols[:notes]).to_s.strip : ""
-    raw_id = cols[:id] ? sheet.cell(r, cols[:id]).to_s.strip : ""
-
     return nil if %w[TOTAL GRAND\ TOTAL].include?(raw_desc.upcase) || raw_cat.upcase == "TOTAL" || raw_type.upcase == "TOTAL"
 
-    date = SpendVibeConstants.parse_flexible_date(cols[:date] ? sheet.cell(r, cols[:date]) : nil)
+    date = SpendVibeConstants.parse_flexible_date(sheet.cell(r, cols[:date]))
     return nil unless date
 
-    inc_amt = cols[:income] ? SpendVibeConstants.parse_flexible_number(sheet.cell(r, cols[:income])).abs : 0.0
-    exp_amt = cols[:expense] ? SpendVibeConstants.parse_flexible_number(sheet.cell(r, cols[:expense])).abs : 0.0
-    gen_amt = cols[:amount] ? SpendVibeConstants.parse_flexible_number(sheet.cell(r, cols[:amount])) : 0.0
+    inc = cols[:income] ? SpendVibeConstants.parse_flexible_number(sheet.cell(r, cols[:income])).abs : 0.0
+    exp = cols[:expense] ? SpendVibeConstants.parse_flexible_number(sheet.cell(r, cols[:expense])).abs : 0.0
+    gen = cols[:amount] ? SpendVibeConstants.parse_flexible_number(sheet.cell(r, cols[:amount])) : 0.0
 
-    type = "Expense"
+    tx_type = "expense"
     amount = 0.0
-
-    if inc_amt > 0 && exp_amt.zero?
-      type = "Income"
-      amount = inc_amt
-    elsif exp_amt > 0 && inc_amt.zero?
-      type = "Expense"
-      amount = exp_amt
-    elsif inc_amt > 0 || exp_amt > 0
-      if raw_type.downcase.include?("inc") || raw_type.downcase.include?("cr")
-        type = "Income"
-        amount = inc_amt > 0 ? inc_amt : exp_amt
-      else
-        type = exp_amt >= inc_amt ? "Expense" : "Income"
-        amount = [ exp_amt, inc_amt ].max
-      end
-    elsif gen_amt != 0
+    if inc > 0 && exp.zero?
+      tx_type = "income"; amount = inc
+    elsif exp > 0 && inc.zero?
+      tx_type = "expense"; amount = exp
+    elsif inc > 0 || exp > 0
+      tx_type = raw_type.downcase.include?("inc") ? "income" : "expense"
+      amount = tx_type == "income" ? inc : exp
+    elsif gen != 0
       tl = raw_type.downcase
-      if tl.include?("inc") || tl.include?("cr") || tl.include?("dep")
-        type = "Income"
-        amount = gen_amt.abs
-      elsif tl.include?("exp") || tl.include?("dr") || tl.include?("deb") || gen_amt < 0
-        type = "Expense"
-        amount = gen_amt.abs
-      else
-        type = "Income"
-        amount = gen_amt.abs
-      end
+      tx_type = (tl.include?("inc") || tl.include?("cr") || tl.include?("dep")) ? "income" : "expense"
+      amount = gen.abs
     end
-
     amount = SpendVibeConstants.round_money(amount)
     return nil if amount <= 0
 
     {
-      id: raw_id,
-      date: date.strftime("%Y-%m-%d"),
-      type: type,
-      category: raw_cat.presence || (type == "Income" ? "Other Income" : "Other Expense"),
-      description: raw_desc.presence || raw_cat.presence || type,
-      mode: raw_mode.presence || "UPI",
+      external_uid: cols[:id] ? sheet.cell(r, cols[:id]).to_s.strip : "",
+      tx_date: date,
+      tx_type: tx_type,
+      category: raw_cat.presence || (tx_type == "income" ? "Other Income" : "Other Expense"),
+      description: raw_desc.presence || raw_cat.presence || tx_type.capitalize,
+      mode: cols[:mode] ? sheet.cell(r, cols[:mode]).to_s.strip : "",
       amount: amount,
-      notes: raw_notes
+      notes: cols[:notes] ? sheet.cell(r, cols[:notes]).to_s.strip : ""
     }
   end
 end
