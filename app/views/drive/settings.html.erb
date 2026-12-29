@@ -1,0 +1,91 @@
+<div class="page-shell" style="max-width:700px">
+  <div class="page-header">
+    <h1>Google Drive .xlsx Sync</h1>
+    <%= link_to "← Back", root_path, class: "btn btn-secondary btn-sm" %>
+  </div>
+
+  <% if @ds.connected_to_drive? %>
+    <div class="info-box" style="margin-bottom:16px">
+      <strong>Connected</strong><%= " as <code>#{ERB::Util.html_escape(@ds.account_email)}</code>".html_safe if @ds.account_email.present? %><br>
+      Workbook: <code><%= @ds.drive_file_name %></code>
+      <% if @ds.last_synced_at %><br>Last synced: <%= @ds.last_synced_at.in_time_zone("Asia/Kolkata").strftime("%d %b %Y, %I:%M %p IST") %><% end %>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <% if @ds.drive_web_view_link.present? %>
+          <a href="<%= @ds.drive_web_view_link %>" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open in Drive</a>
+        <% end %>
+        <%= button_to "Pull Latest", refresh_drive_path, method: :post, class: "btn btn-secondary btn-sm" %>
+        <%= button_to "Disconnect", disconnect_drive_path, method: :post, class: "btn btn-danger btn-sm" %>
+        <%= button_to "Forget Credentials", forget_drive_path, method: :post, class: "btn btn-ghost btn-sm", data: { turbo_confirm: "Remove saved Google OAuth credentials from this server session?" } %>
+      </div>
+    </div>
+  <% end %>
+
+  <div class="card">
+    <div class="card-body">
+      <p class="help-text" style="margin:0 0 16px">
+        Rails uses the server-side <strong>OAuth 2.0 Authorization Code flow</strong> with an encrypted <strong>refresh token</strong> in SQLite — so you sign in once and <strong>never get disconnected on page refresh</strong>. No expense data is ever stored in the database, cookies, or browser storage.
+      </p>
+
+      <%= form_with url: connect_drive_path, method: :post, local: true, style: "display:flex;flex-direction:column;gap:14px" do %>
+        <% if @ds.env_oauth_configured? %>
+          <div class="info-box" style="background:var(--income-soft);border-color:rgba(16,185,129,0.35)">
+            <strong>OAuth credentials loaded from environment (<code>.env</code>).</strong> Leave Client ID / Secret blank to use them automatically.
+          </div>
+        <% end %>
+
+        <div class="field">
+          <label for="client_id">Google OAuth Client ID <%= "(optional — using .env)" if @ds.env_oauth_configured? %></label>
+          <input id="client_id" name="client_id" type="text" placeholder="1234567890-abc.apps.googleusercontent.com" value="<%= @ds.env_oauth_configured? ? '' : @ds.oauth_client_id %>" autocomplete="off">
+        </div>
+
+        <div class="field">
+          <label for="client_secret">Google OAuth Client Secret <%= "(optional — using .env)" if @ds.env_oauth_configured? %></label>
+          <input id="client_secret" name="client_secret" type="password" placeholder="GOCSPX-..." autocomplete="off">
+          <span class="help-text">Encrypted server-side with AES-256-GCM (never sent to the browser or committed to GitHub).</span>
+        </div>
+
+        <div class="field">
+          <label for="drive_file_link">Existing Drive .xlsx Link or File ID (optional)</label>
+          <input id="drive_file_link" name="drive_file_link" type="text" value="<%= @ds.effective_file_id %>" placeholder="Leave blank to find/create SpendVibe/SpendVibe.xlsx">
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label for="drive_folder_name">Drive Folder</label>
+            <input id="drive_folder_name" name="drive_folder_name" type="text" value="<%= @ds.drive_folder_name %>">
+          </div>
+          <div class="field">
+            <label for="drive_file_name">Workbook Filename</label>
+            <input id="drive_file_name" name="drive_file_name" type="text" value="<%= @ds.drive_file_name %>">
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" name="use_full_scope" value="1" <%= "checked" if @ds.use_full_scope? %>>
+          <span>Use broader Google Drive access (<code>drive</code> scope) — enable only to open an existing <code>.xlsx</code> created outside SpendVibe.</span>
+        </label>
+
+        <details class="info-box">
+          <summary style="cursor:pointer;font-weight:700">Google Cloud OAuth Setup (Web Application)</summary>
+          <ol>
+            <li>Open Google Cloud Console → enable <strong>Google Drive API</strong>.</li>
+            <li>OAuth consent screen → External → add your Gmail as a Test User.</li>
+            <li>Create an <strong>OAuth Client ID</strong> → <strong>Web application</strong>.</li>
+            <li>Add this exact <strong>Authorized Redirect URI</strong>:<br>
+              <code><%= @callback_url %></code>
+              <button type="button" class="kpi-edit-link" data-copy-text="<%= @callback_url %>">Copy</button>
+            </li>
+            <li>Add <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> to <code>.env</code> (recommended) or paste them above.</li>
+          </ol>
+        </details>
+
+        <div style="display:flex;justify-content:flex-end;gap:10px">
+          <%= link_to "Cancel", root_path, class: "btn btn-secondary" %>
+          <button type="submit" class="btn btn-income">
+            <%= @ds.connected_to_drive? ? "Reconnect & Pull .xlsx" : "Sign in with Google & Pull .xlsx" %>
+          </button>
+        </div>
+      <% end %>
+    </div>
+  </div>
+</div>
