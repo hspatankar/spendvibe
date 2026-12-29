@@ -1,301 +1,338 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpendVibe — Income &amp; Expense Flow</title>
-  <meta name="theme-color" content="#10b981" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#059669" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="SpendVibe" />
-  <link rel="manifest" href="manifest.json" />
+  <meta name="description" content="Personal income & expense tracker backed by a styled 4-sheet .xlsx workbook on Google Drive with zero browser storage." />
+  <title>SpendVibe — Personal Expense Tracker</title>
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="manifest" href="manifest.json" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
-  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
-  <div class="ambient-bg" aria-hidden="true">
-    <div class="orb orb-1"></div>
-    <div class="orb orb-2"></div>
-    <div class="orb orb-3"></div>
-  </div>
+  <!-- Hidden local .xlsx file input -->
+  <input type="file" id="localFileInput" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden" />
 
-  <div class="app-shell">
-    <!-- Top Header -->
-    <header class="topbar">
+  <!-- Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" width="20" height="20">
-            <path d="M4 16L9.5 10.5L13.5 14.5L20 7.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M16 7.5H20V11.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </div>
-        <div>
-          <h1 class="brand-name">SpendVibe</h1>
-          <p class="brand-sub">Income &amp; expenses &middot; SBI, HDFC, Janata Sahakari</p>
+        <img src="icon.svg" alt="SpendVibe logo" />
+        <div class="brand-text">
+          <span class="brand-title">SpendVibe</span>
+          <span class="brand-sub">SBI • HDFC • Janata Sahakari</span>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <button id="driveStatusBtn" class="sync-pill" data-state="disconnected" title="Configure Google Drive .xlsx Sync">
-          <span class="sync-dot"></span>
-          <span id="driveStatusText">Drive: Setup</span>
+        <button id="driveStatusBtn" class="status-pill" type="button" title="Google Drive connection & sync">
+          <span id="driveStatusDot" class="status-dot"></span>
+          <span id="driveStatusText">Connect Drive</span>
         </button>
 
-        <button id="refreshDriveBtn" class="btn btn-icon hidden" title="Pull latest data from Google Drive sheet" aria-label="Refresh from Drive">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>
-          </svg>
-        </button>
-
-        <button id="exportXlsxBtn" class="btn btn-ghost" title="Download 4-sheet .xlsx workbook (Summary, SBI, HDFC, Janata Sahakari)">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
-          </svg>
-          <span class="hide-sm">.xlsx</span>
-        </button>
-
-        <button id="settingsBtn" class="btn btn-icon" title="Budget &amp; Preferences" aria-label="Settings">
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        <button id="refreshBtn" class="icon-btn hidden" type="button" title="Pull latest .xlsx from Google Drive" aria-label="Refresh from Drive">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
           </svg>
         </button>
 
-        <button id="themeToggleBtn" class="btn btn-icon" title="Toggle light/dark mode" aria-label="Toggle theme">
-          <svg id="themeIconSun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
-          </svg>
-          <svg id="themeIconMoon" class="hidden" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        <button id="downloadBtn" class="icon-btn hidden" type="button" title="Download styled .xlsx workbook" aria-label="Download Excel workbook">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
           </svg>
         </button>
 
-        <button id="openIncomeModalBtn" class="btn btn-income">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 19V5m0 0l-6 6m6-6l6 6"/>
+        <button id="themeToggleBtn" class="icon-btn" type="button" title="Toggle light / dark theme" aria-label="Toggle theme">
+          <svg id="themeIconSun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
           </svg>
-          <span>Add Income</span>
-        </button>
-
-        <button id="openExpenseModalBtn" class="btn btn-expense">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 5v14m0 0l-6-6m6 6l6-6"/>
+          <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
           </svg>
-          <span>Add Expense</span>
         </button>
       </div>
-    </header>
+    </div>
+  </header>
 
-    <!-- Bank Account Tabs (matches .xlsx sheets!) -->
-    <nav id="bankTabs" class="bank-tabs" aria-label="Bank account sheets"></nav>
+  <main class="container">
+    <!-- Dynamic Alert Banner -->
+    <div id="alertBanner" class="banner hidden" role="status">
+      <div class="banner-text" id="alertBannerText"></div>
+      <div class="banner-actions" id="alertBannerActions"></div>
+    </div>
 
-    <!-- Monthly Opening Balance Strip -->
-    <section class="opening-strip card">
-      <div class="opening-strip-left">
-        <span class="opening-label" id="openingStripMonth">Opening Balance</span>
-        <strong class="tabular" id="openingStripTotal">₹0</strong>
-        <span class="opening-breakdown tabular" id="openingStripBreakdown">SBI: ₹0 &middot; HDFC: ₹0 &middot; Janata Sahakari: ₹0</span>
+    <!-- Welcome Screen (before a workbook is loaded) -->
+    <section id="welcomeView" class="welcome-wrap">
+      <div class="welcome-card">
+        <div class="privacy-badge">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <path d="m9 12 2 2 4-4" />
+          </svg>
+          Zero cookies · Zero browser storage · .xlsx source of truth
+        </div>
+
+        <h1 class="welcome-title">Track every rupee directly in your Excel workbook.</h1>
+        <p class="welcome-desc">
+          SpendVibe reads and writes a styled 4-sheet <strong>.xlsx</strong> workbook directly on Google Drive—keeping your data strictly in your spreadsheet, never in cookies or browser storage.
+        </p>
+
+        <div class="bank-preview-row">
+          <span class="bank-chip"><span class="bank-dot" style="background:#059669"></span>Sheet 1: Summary</span>
+          <span class="bank-chip"><span class="bank-dot" style="background:#2563eb"></span>Sheet 2: SBI</span>
+          <span class="bank-chip"><span class="bank-dot" style="background:#7c3aed"></span>Sheet 3: HDFC</span>
+          <span class="bank-chip"><span class="bank-dot" style="background:#0d9488"></span>Sheet 4: Janata Sahakari</span>
+        </div>
+
+        <div class="welcome-grid">
+          <div class="option-card primary-option">
+            <h3>Connect Google Drive</h3>
+            <p>Pull your live <code>.xlsx</code> from Google Drive on desktop or phone. Every income or expense you add saves straight back to Drive.</p>
+            <div class="option-actions">
+              <button id="welcomeConnectDriveBtn" class="btn btn-income" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+                </svg>
+                Connect Google Drive
+              </button>
+            </div>
+          </div>
+
+          <div class="option-card">
+            <h3>Work with a Local .xlsx</h3>
+            <p>Open an existing <code>.xlsx</code> from your device into RAM only, or start a fresh 4-sheet workbook and download it when done.</p>
+            <div class="option-actions">
+              <button id="welcomeOpenLocalBtn" class="btn btn-secondary" type="button">Open .xlsx</button>
+              <button id="welcomeBlankBtn" class="btn btn-primary" type="button">Start Blank</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="guarantee-grid">
+          <div class="guarantee-item"><strong>0 Cookies</strong><span>No tracking or auth cookies</span></div>
+          <div class="guarantee-item"><strong>0 localStorage</strong><span>Cleared when you close tab</span></div>
+          <div class="guarantee-item"><strong>Real Formulas</strong><span>SUM &amp; running balances</span></div>
+          <div class="guarantee-item"><strong>Phone + Desktop</strong><span>Installable web app</span></div>
+        </div>
       </div>
-      <button type="button" id="openOpeningModalBtn" class="btn btn-ghost btn-sm">Edit Opening Balance</button>
     </section>
 
-    <!-- Vibe Quick Add Bar -->
-    <section class="card quick-add-card">
-      <form id="quickAddForm" class="quick-add-form" autocomplete="off">
-        <span class="quick-spark" aria-hidden="true">✦</span>
-        <input
-          id="quickAddInput"
-          type="text"
-          placeholder='Try: "65000 salary sbi", "420 interest hdfc", "1850 dividend", "240 coffee janata upi"...'
-          aria-label="Quick add income or expense"
-        />
-        <button type="submit" class="btn btn-quick">Log</button>
-      </form>
-      <div id="quickPreview" class="quick-preview hidden"></div>
-    </section>
+    <!-- Main Dashboard View -->
+    <section id="appView" class="hidden">
+      <!-- Bank Tabs & Controls -->
+      <div class="workspace-header">
+        <nav id="bankTabs" class="bank-tabs" aria-label="Bank accounts"></nav>
 
-    <!-- KPI Row -->
-    <section class="kpi-grid">
-      <article class="card kpi-card">
-        <div class="kpi-top">
-          <span class="kpi-label">Total Income</span>
-          <span id="kpiIncomeBadge" class="badge badge-emerald">0 tx</span>
+        <div class="header-right-controls">
+          <div class="month-picker">
+            <button id="prevMonthBtn" type="button" title="Previous month" aria-label="Previous month">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <span id="monthLabelText" class="month-label">All Time</span>
+            <button id="nextMonthBtn" type="button" title="Next month" aria-label="Next month">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+            <button id="allMonthsBtn" class="month-all-btn" type="button" title="Show all months">All</button>
+          </div>
+
+          <div class="cta-group">
+            <button id="desktopAddIncomeBtn" class="btn btn-income" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              Add Income
+            </button>
+            <button id="desktopAddExpenseBtn" class="btn btn-expense" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              Add Expense
+            </button>
+          </div>
         </div>
-        <div class="kpi-value tabular income-text" id="kpiIncomeValue">₹0</div>
-        <p class="kpi-foot" id="kpiIncomeFoot">Salary, interest &amp; dividends</p>
-      </article>
+      </div>
 
-      <article class="card kpi-card">
-        <div class="kpi-top">
-          <span class="kpi-label">Total Expenses</span>
-          <span id="kpiMonthBadge" class="badge badge-neutral">0%</span>
+      <!-- KPI Cards -->
+      <div id="kpiGrid" class="kpi-grid"></div>
+
+      <!-- Bank Mini Cards (visible on All Banks tab) -->
+      <div id="bankStrip" class="bank-strip"></div>
+
+      <!-- Charts -->
+      <div class="charts-grid">
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Monthly Cashflow</h2>
+            <div class="chart-legend-inline">
+              <span class="legend-swatch"><i style="background:#10b981"></i>Income</span>
+              <span class="legend-swatch"><i style="background:#f43f5e"></i>Expense</span>
+            </div>
+          </div>
+          <div class="card-body">
+            <div id="trendChart"></div>
+          </div>
         </div>
-        <div class="kpi-value tabular" id="kpiMonthValue">₹0</div>
-        <div class="progress-track"><div id="kpiMonthBar" class="progress-fill progress-indigo"></div></div>
-        <p class="kpi-foot" id="kpiMonthFoot">Monthly budget: ₹40,000</p>
-      </article>
 
-      <article class="card kpi-card">
-        <div class="kpi-top">
-          <span class="kpi-label" id="kpiNetLabel">Closing Balance</span>
-          <span id="kpiSavingsBadge" class="badge badge-neutral">—</span>
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">By Category</h2>
+            <div class="seg-toggle" id="donutTypeToggle">
+              <button type="button" data-donut-type="Expense" class="active">Expense</button>
+              <button type="button" data-donut-type="Income">Income</button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div id="donutChart"></div>
+          </div>
         </div>
-        <div class="kpi-value tabular" id="kpiNetValue">₹0</div>
-        <p class="kpi-foot" id="kpiNetFoot">Opening + Income − Expenses</p>
-      </article>
+      </div>
 
-      <article class="card kpi-card">
-        <div class="kpi-top">
-          <span class="kpi-label">Top Category</span>
-          <span id="kpiTopPct" class="badge badge-amber">—</span>
-        </div>
-        <div class="kpi-value kpi-value-sm" id="kpiTopCat">No data yet</div>
-        <p class="kpi-foot tabular" id="kpiTopFoot">Log a transaction to start</p>
-      </article>
-    </section>
-
-    <!-- Charts Row -->
-    <section class="charts-grid">
-      <article class="card chart-card">
+      <!-- Ledger Card -->
+      <div class="card">
         <div class="card-head">
-          <div>
-            <h2 class="card-title">Income vs Expense Trend</h2>
-            <p class="card-sub">Green = income &middot; Coral = expense &middot; click a day to filter</p>
-          </div>
-          <div class="segmented" role="group" aria-label="Trend window">
-            <button type="button" class="seg-btn active" data-range="14">14d</button>
-            <button type="button" class="seg-btn" data-range="30">30d</button>
-          </div>
-        </div>
-        <div id="trendChartWrap" class="chart-wrap"></div>
-      </article>
-
-      <article class="card chart-card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">Category Breakdown</h2>
-            <p class="card-sub">Click a slice or pill to filter</p>
-          </div>
-          <div class="segmented" role="group" aria-label="Breakdown type">
-            <button type="button" class="seg-btn active" data-donut-type="expense">Expense</button>
-            <button type="button" class="seg-btn" data-donut-type="income">Income</button>
-          </div>
-        </div>
-        <div class="donut-layout">
-          <div id="donutChartWrap" class="donut-wrap"></div>
-          <div id="donutLegend" class="donut-legend"></div>
-        </div>
-      </article>
-    </section>
-
-    <!-- Transactions Ledger -->
-    <section class="card ledger-card">
-      <div class="ledger-head">
-        <div>
           <h2 class="card-title" id="ledgerTitle">Transactions</h2>
-          <p class="card-sub" id="ledgerSummary">0 transactions</p>
+          <div class="ledger-tools">
+            <input id="searchInput" class="search-input" type="search" placeholder="Search description, note..." />
+            <select id="typeFilter" class="filter-select" aria-label="Filter by type">
+              <option value="all">All Types</option>
+              <option value="Income">Income</option>
+              <option value="Expense">Expense</option>
+            </select>
+            <select id="categoryFilter" class="filter-select" aria-label="Filter by category">
+              <option value="all">All Categories</option>
+            </select>
+          </div>
         </div>
 
-          <div class="ledger-controls">
-          <div class="segmented" role="group" aria-label="Filter by type">
-            <button type="button" class="seg-btn active" data-type-filter="all">All</button>
-            <button type="button" class="seg-btn" data-type-filter="expense">Expense</button>
-            <button type="button" class="seg-btn" data-type-filter="income">Income</button>
-          </div>
-          <input id="monthFilter" type="month" class="input input-sm" aria-label="Filter month" />
-          <button type="button" id="allMonthsBtn" class="btn btn-ghost btn-sm" title="Show transactions across all months">All Months</button>
-          <input id="searchInput" type="search" class="input input-sm" placeholder="Search title, note..." aria-label="Search transactions" />
-          <select id="sortSelect" class="input input-sm" aria-label="Sort transactions">
-            <option value="date-desc">Newest first</option>
-            <option value="date-asc">Oldest first</option>
-            <option value="amount-desc">Highest amount</option>
-            <option value="amount-asc">Lowest amount</option>
-          </select>
-          <button id="clearFiltersBtn" class="btn btn-ghost btn-sm hidden">Clear</button>
+        <div class="table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr id="ledgerTableHead"></tr>
+            </thead>
+            <tbody id="ledgerTableBody"></tbody>
+          </table>
         </div>
+
+        <div id="ledgerMobileList" class="tx-mobile-list"></div>
+        <div id="ledgerEmpty" class="empty-state hidden"></div>
       </div>
 
-      <div id="categoryChips" class="chip-row"></div>
-      <div id="activeDatePill" class="active-date-pill hidden"></div>
-
-      <div id="ledgerList" class="ledger-list"></div>
+      <!-- Footer -->
+      <footer class="app-footer">
+        <div>
+          <span id="sourceLabel">In-memory session</span> · <code>0 cookies</code> <code>0 localStorage</code>
+        </div>
+        <div class="footer-links">
+          <button id="footerOpeningBtn" class="footer-link" type="button">Opening Balances</button>
+          <button id="footerImportBtn" class="footer-link" type="button">Open Local .xlsx</button>
+          <button id="footerDownloadBtn" class="footer-link" type="button">Download .xlsx</button>
+          <button id="footerDriveBtn" class="footer-link" type="button">Google Drive Settings</button>
+        </div>
+      </footer>
     </section>
+  </main>
+
+  <!-- Mobile Sticky Bottom Action Bar -->
+  <div id="mobileFabBar" class="mobile-fab-bar hidden">
+    <button id="mobileAddIncomeBtn" class="btn btn-income" type="button">+ Income</button>
+    <button id="mobileAddExpenseBtn" class="btn btn-expense" type="button">− Expense</button>
   </div>
 
   <!-- Add / Edit Transaction Modal -->
-  <div id="expenseModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="expenseModalTitle">
-    <div class="modal">
+  <div id="txModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="txModalTitle">
+    <div class="modal-panel">
       <div class="modal-head">
-        <h3 id="expenseModalTitle">Add Transaction</h3>
-        <button class="btn btn-icon btn-close" data-close="expenseModal" aria-label="Close">&times;</button>
+        <h3 id="txModalTitle">Add Transaction</h3>
+        <button class="icon-btn" type="button" data-close-modal="txModal" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
-      <form id="expenseForm" class="modal-body">
-        <input type="hidden" id="expId" />
+      <form id="txForm">
+        <div class="modal-body">
+          <input type="hidden" id="txIdInput" />
+          <div class="type-switch">
+            <button type="button" id="txTypeIncomeBtn" data-tx-type="Income">Income (+)</button>
+            <button type="button" id="txTypeExpenseBtn" data-tx-type="Expense">Expense (−)</button>
+          </div>
 
-        <div class="type-switch" role="group" aria-label="Transaction type">
-          <button type="button" class="type-btn expense active" data-modal-type="expense">Expense (Money Out)</button>
-          <button type="button" class="type-btn income" data-modal-type="income">Income (Money In)</button>
+          <div class="form-grid">
+            <div class="field full">
+              <label for="txAmountInput">Amount (₹)</label>
+              <input id="txAmountInput" class="amount-input tabular" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="0.00" required />
+            </div>
+
+            <div class="field">
+              <label for="txBankInput">Bank Account (Sheet)</label>
+              <select id="txBankInput" required></select>
+            </div>
+
+            <div class="field">
+              <label for="txDateInput">Date</label>
+              <input id="txDateInput" type="date" required />
+            </div>
+
+            <div class="field">
+              <label for="txCategoryInput">Category</label>
+              <select id="txCategoryInput" required></select>
+            </div>
+
+            <div class="field">
+              <label for="txModeInput">Payment Mode</label>
+              <select id="txModeInput"></select>
+            </div>
+
+            <div class="field full">
+              <label for="txDescInput">Description</label>
+              <input id="txDescInput" type="text" maxlength="140" placeholder="e.g. Monthly salary, Groceries, Electricity bill" required />
+            </div>
+
+            <div class="field full">
+              <label for="txNotesInput">Notes (optional)</label>
+              <textarea id="txNotesInput" rows="2" maxlength="300" placeholder="Reference ID, bill month, or reminder"></textarea>
+            </div>
+          </div>
         </div>
-        <input type="hidden" id="expType" value="expense" />
-
-        <div class="form-row-2">
-          <label class="field">
-            <span>Amount</span>
-            <input id="expAmount" type="number" step="0.01" min="0.01" required class="input" placeholder="0.00" />
-          </label>
-          <label class="field">
-            <span>Date</span>
-            <input id="expDate" type="date" required class="input" />
-          </label>
-        </div>
-
-        <div class="form-row-2">
-          <label class="field">
-            <span>Bank Account (Sheet Tab)</span>
-            <select id="expAccount" class="input">
-              <option value="SBI">SBI</option>
-              <option value="HDFC">HDFC</option>
-              <option value="Janata Sahakari">Janata Sahakari</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Category</span>
-            <select id="expCategory" class="input"></select>
-          </label>
-        </div>
-
-        <label class="field">
-          <span>Title / Source</span>
-          <input id="expTitle" type="text" required class="input" placeholder="e.g. Monthly Salary, TCS Dividend, Blue Tokai Coffee" />
-        </label>
-
-        <label class="field">
-          <span>Payment Method</span>
-          <select id="expPayment" class="input">
-            <option value="UPI">UPI</option>
-            <option value="NEFT / RTGS">NEFT / RTGS</option>
-            <option value="Auto Credit">Auto Credit</option>
-            <option value="Credit Card">Credit Card</option>
-            <option value="Debit Card">Debit Card</option>
-            <option value="Net Banking">Net Banking</option>
-            <option value="Cash">Cash</option>
-            <option value="Wallet">Wallet</option>
-          </select>
-        </label>
-
-        <label class="field">
-          <span>Notes (optional)</span>
-          <textarea id="expNotes" rows="2" class="input" placeholder="Reference #, dividend per share, split details..."></textarea>
-        </label>
 
         <div class="modal-foot">
-          <button type="button" class="btn btn-ghost" data-close="expenseModal">Cancel</button>
-          <button type="submit" class="btn btn-primary" id="saveExpenseBtn">Save Transaction</button>
+          <button id="txDeleteBtn" class="btn btn-danger hidden" type="button">Delete</button>
+          <div class="modal-foot-right">
+            <button class="btn btn-secondary" type="button" data-close-modal="txModal">Cancel</button>
+            <button id="txSaveBtn" class="btn btn-primary" type="submit">Save to .xlsx</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Opening Balances Modal -->
+  <div id="openingModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="openingModalTitle">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <h3 id="openingModalTitle">Bank Opening Balances</h3>
+        <button class="icon-btn" type="button" data-close-modal="openingModal" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <form id="openingForm">
+        <div class="modal-body">
+          <p class="help-text" style="margin:0">
+            Stored directly in cell <code>A4</code> of each bank sheet inside your <code>.xlsx</code> workbook. Running and closing balances recalculate from these amounts.
+          </p>
+          <div id="openingFields" class="opening-list"></div>
+        </div>
+        <div class="modal-foot">
+          <div class="modal-foot-right">
+            <button class="btn btn-secondary" type="button" data-close-modal="openingModal">Cancel</button>
+            <button id="openingSaveBtn" class="btn btn-primary" type="submit">Save Balances</button>
+          </div>
         </div>
       </form>
     </div>
@@ -303,198 +340,84 @@
 
   <!-- Google Drive Sync Modal -->
   <div id="driveModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="driveModalTitle">
-    <div class="modal modal-wide">
+    <div class="modal-panel">
       <div class="modal-head">
-        <div>
-          <h3 id="driveModalTitle">Google Drive .xlsx Sync</h3>
-          <p class="modal-sub">Syncs 5 sheets: Summary, Opening Balances, SBI, HDFC, Janata Sahakari</p>
-        </div>
-        <button class="btn btn-icon btn-close" data-close="driveModal" aria-label="Close">&times;</button>
+        <h3 id="driveModalTitle">Google Drive .xlsx Sync</h3>
+        <button class="icon-btn" type="button" data-close-modal="driveModal" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
-
       <div class="modal-body">
-        <div class="drive-banner" id="driveBanner">
-          <span class="sync-dot lg"></span>
-          <div class="drive-banner-text">
-            <strong id="driveBannerTitle">Not connected to Google Drive</strong>
-            <span id="driveBannerMeta">Transactions are safely saved locally. Connect Google Drive to auto-sync your .xlsx workbook.</span>
-          </div>
-          <a id="openInDriveLink" class="btn btn-ghost btn-sm hidden" target="_blank" rel="noopener noreferrer">Open in Drive &nearr;</a>
+        <div id="driveConnectedBox" class="info-box hidden"></div>
+
+        <div class="field">
+          <label for="driveClientIdInput">Google OAuth Web Client ID</label>
+          <input id="driveClientIdInput" type="text" placeholder="1234567890-abc.apps.googleusercontent.com" autocomplete="off" />
+          <span class="help-text">Kept in memory only (or prefill in <code>config.js</code> for 1-tap sign-in).</span>
         </div>
 
-        <label class="field">
-          <span>Google Drive File Link <span class="hint">(paste the same link on desktop &amp; mobile; leave blank to create a new file)</span></span>
-          <div class="link-input-row">
-            <input id="driveFileLink" type="text" class="input mono" placeholder="https://drive.google.com/file/d/.../view or File ID" />
-            <button type="button" id="copyDriveLinkBtn" class="btn btn-ghost btn-sm" title="Copy current Drive file link">Copy</button>
-          </div>
-        </label>
-
-        <details class="setup-guide" style="background:rgba(148,163,184,0.06);border-color:var(--border)">
-          <summary style="color:var(--text-muted)">New file options (only used when link is blank)</summary>
-          <div class="form-row-2" style="margin-top:10px">
-            <label class="field">
-              <span>New Workbook Name</span>
-              <input id="driveFileName" type="text" class="input" placeholder="Daily_Expenses.xlsx" />
-            </label>
-            <label class="field">
-              <span>Drive Folder Name</span>
-              <input id="driveFolderName" type="text" class="input" placeholder="SpendVibe Expenses" />
-            </label>
-          </div>
-        </details>
-
-        <label class="field">
-          <span>Google OAuth 2.0 Client ID <span class="hint">(stored locally in your browser)</span></span>
-          <input id="driveClientId" type="text" class="input mono" placeholder="1234567890-xxxxx.apps.googleusercontent.com" />
-        </label>
-
-        <label class="toggle-row">
-          <input id="driveAutoSync" type="checkbox" checked />
-          <span>Auto-sync <code>.xlsx</code> to Google Drive whenever I add, edit, or delete an entry</span>
-        </label>
-
-        <label class="toggle-row">
-          <input id="driveClearAfterSync" type="checkbox" checked />
-          <span>Clear browser storage (expenses &amp; balances) once synced to Google Drive</span>
-        </label>
-
-        <div class="drive-actions">
-          <button type="button" id="driveConnectBtn" class="btn btn-primary">Connect Google Drive</button>
-          <button type="button" id="drivePushBtn" class="btn btn-ghost" disabled>Sync Now (Merge)</button>
-          <button type="button" id="drivePullBtn" class="btn btn-ghost" disabled>Pull from Drive</button>
-          <button type="button" id="driveDisconnectBtn" class="btn btn-danger-ghost hidden">Disconnect</button>
+        <div class="field">
+          <label for="driveFileLinkInput">Existing Drive .xlsx Link or File ID (optional)</label>
+          <input id="driveFileLinkInput" type="text" placeholder="Leave blank to find/create SpendVibe/SpendVibe.xlsx" autocomplete="off" />
         </div>
 
-        <div id="driveDiagBox" class="drive-diag muted hidden"></div>
-
-        <div class="divider"></div>
-
-        <div class="local-drive-box">
-          <div>
-            <strong>Quick alternative (no OAuth needed)</strong>
-            <p class="muted">Download your 4-sheet <code>.xlsx</code> file or import one from your Google Drive Desktop folder.</p>
+        <div class="form-grid">
+          <div class="field">
+            <label for="driveFolderInput">Drive Folder</label>
+            <input id="driveFolderInput" type="text" value="SpendVibe" />
           </div>
-          <div class="inline-btns">
-            <button type="button" id="downloadXlsxModalBtn" class="btn btn-ghost btn-sm">Download .xlsx</button>
-            <button type="button" id="importXlsxBtn" class="btn btn-ghost btn-sm">Import .xlsx</button>
-            <input id="importXlsxInput" type="file" accept=".xlsx" class="hidden" />
+          <div class="field">
+            <label for="driveFileNameInput">Workbook Filename</label>
+            <input id="driveFileNameInput" type="text" value="SpendVibe.xlsx" />
           </div>
         </div>
 
-        <details class="setup-guide">
-          <summary>3-minute setup: Get a free Google OAuth Client ID</summary>
+        <label class="checkbox-row">
+          <input id="driveFullScopeInput" type="checkbox" />
+          <span>Use broader Google Drive access (<code>drive</code> scope) — enable only if you want to open an existing <code>.xlsx</code> created outside SpendVibe.</span>
+        </label>
+
+        <details class="info-box">
+          <summary style="cursor:pointer;font-weight:700">3-Minute Google OAuth Setup Guide</summary>
           <ol>
-            <li>Open <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener noreferrer">Google Cloud Console &rarr; Google Drive API</a> and click <strong>Enable</strong>.</li>
-            <li>Open <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener noreferrer">Google Auth Platform &rarr; Audience</a> &rarr; add your Gmail as a <em>Test User</em>.</li>
-            <li>Go to <strong>Credentials &rarr; Create Credentials &rarr; OAuth client ID &rarr; Web application</strong>.</li>
-            <li>Under <strong>Authorized JavaScript origins</strong>, add: <code id="currentOriginCode">http://localhost:8080</code> (click to copy).</li>
-            <li>Copy the generated Client ID and paste it above. SpendVibe uses the minimal <code>drive.file</code> scope so it can only access files it creates.</li>
+            <li>Open Google Cloud Console → create/select a project and enable <strong>Google Drive API</strong>.</li>
+            <li>Go to <strong>Google Auth platform / OAuth consent screen</strong> → External → add your email as a Test User.</li>
+            <li>Create an <strong>OAuth Client ID</strong> of type <strong>Web application</strong>.</li>
+            <li>Add this exact Authorized JavaScript Origin:<br /><code id="originDisplay"></code> <button id="copyOriginBtn" type="button" class="kpi-edit-link" style="margin-left:4px">Copy</button></li>
+            <li>Paste the generated Client ID above (or inside <code>config.js</code> in your repo so you never retype it).</li>
           </ol>
         </details>
+
+        <div id="driveActionsRow" class="option-actions hidden">
+          <a id="driveOpenLink" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener">Open in Drive</a>
+          <button id="drivePullBtn" class="btn btn-secondary btn-sm" type="button">Pull Latest</button>
+          <button id="drivePushBtn" class="btn btn-secondary btn-sm" type="button">Push Now</button>
+          <button id="driveDisconnectBtn" class="btn btn-danger btn-sm" type="button">Disconnect</button>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn btn-secondary" type="button" data-close-modal="driveModal">Close</button>
+        <div class="modal-foot-right">
+          <button id="driveConnectSubmitBtn" class="btn btn-income" type="button">Sign in &amp; Pull .xlsx</button>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- Opening Balance Modal -->
-  <div id="openingModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="openingModalTitle">
-    <div class="modal">
-      <div class="modal-head">
-        <div>
-          <h3 id="openingModalTitle">Monthly Opening Balance</h3>
-          <p class="modal-sub">Saved to the <strong>Opening Balances</strong> tab in your .xlsx sheet</p>
-        </div>
-        <button class="btn btn-icon btn-close" data-close="openingModal" aria-label="Close">&times;</button>
-      </div>
-      <form id="openingForm" class="modal-body">
-        <label class="field">
-          <span>Month</span>
-          <input id="obMonth" type="month" required class="input" />
-        </label>
+  <!-- Toast Stack -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-        <div class="ob-hint-row">
-          <span id="obPrevHint" class="muted">Enter starting balance for each bank on the 1st of the month.</span>
-          <button type="button" id="obCarryBtn" class="btn btn-ghost btn-sm">Use Prev Closing</button>
-        </div>
+  <!-- Libraries (Pinned CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js" crossorigin="anonymous"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 
-        <label class="field">
-          <span>SBI Opening Balance</span>
-          <input id="obSBI" type="number" step="0.01" class="input tabular" placeholder="0.00" />
-        </label>
-        <label class="field">
-          <span>HDFC Opening Balance</span>
-          <input id="obHDFC" type="number" step="0.01" class="input tabular" placeholder="0.00" />
-        </label>
-        <label class="field">
-          <span>Janata Sahakari Opening Balance</span>
-          <input id="obJSB" type="number" step="0.01" class="input tabular" placeholder="0.00" />
-        </label>
-
-        <div class="ob-total-box">
-          <span>Total Opening Balance</span>
-          <strong id="obTotalPreview" class="tabular">₹0</strong>
-        </div>
-
-        <div class="modal-foot">
-          <button type="button" class="btn btn-ghost" data-close="openingModal">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save Opening Balance</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- Settings Modal -->
-  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
-    <div class="modal">
-      <div class="modal-head">
-        <h3 id="settingsModalTitle">Budget &amp; Preferences</h3>
-        <button class="btn btn-icon btn-close" data-close="settingsModal" aria-label="Close">&times;</button>
-      </div>
-      <form id="settingsForm" class="modal-body">
-        <label class="field">
-          <span>Currency</span>
-          <select id="setCurrency" class="input">
-            <option value="INR">INR (₹) — Indian Rupee</option>
-            <option value="USD">USD ($) — US Dollar</option>
-            <option value="EUR">EUR (€) — Euro</option>
-            <option value="GBP">GBP (£) — British Pound</option>
-            <option value="JPY">JPY (¥) — Japanese Yen</option>
-          </select>
-        </label>
-
-        <div class="form-row-2">
-          <label class="field">
-            <span>Daily Expense Budget</span>
-            <input id="setDailyBudget" type="number" min="1" step="50" class="input" />
-          </label>
-          <label class="field">
-            <span>Monthly Expense Budget</span>
-            <input id="setMonthlyBudget" type="number" min="1" step="100" class="input" />
-          </label>
-        </div>
-
-        <div class="divider"></div>
-
-        <div class="data-actions">
-          <button type="button" id="loadSampleBtn" class="btn btn-ghost btn-sm">Load Sample Data</button>
-          <button type="button" id="clearAllBtn" class="btn btn-danger-ghost btn-sm">Clear All Data</button>
-        </div>
-
-        <div class="modal-foot">
-          <button type="button" class="btn btn-ghost" data-close="settingsModal">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save Preferences</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- Floating Tooltip -->
-  <div id="chartTooltip" class="chart-tooltip hidden"></div>
-
-  <!-- Toast Container -->
-  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
-
-  <script src="drive.js" defer></script>
-  <script src="app.js" defer></script>
+  <!-- App Config & Modules -->
+  <script src="config.js"></script>
+  <script src="js/constants.js"></script>
+  <script src="js/xlsx-engine.js"></script>
+  <script src="js/drive-client.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>

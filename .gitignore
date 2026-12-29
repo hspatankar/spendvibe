@@ -1,5 +1,9 @@
-data/
+.DS_Store
+Thumbs.db
+*.xlsx
+*.xls
+*.csv
+config.local.js
 __pycache__/
 *.pyc
-.DS_Store
-*.tmp
+.env

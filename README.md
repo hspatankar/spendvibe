@@ -1,30 +1,57 @@
-# SpendVibe — Income & Expense Flow
+# SpendVibe
 
-A zero-dependency, modern daily tracker for **income & expenses** across **SBI**, **HDFC**, and **Janata Sahakari**, syncing a real styled **4-sheet `.xlsx` workbook** directly to **Google Drive**.
+A clean, zero-browser-storage personal **income & expense tracker** for **desktop and phone** that uses a styled 4-sheet **`.xlsx` workbook on Google Drive** as the single source of truth.
 
-## Features
-- **3 Bank Account Tabs**: `All Banks` | `SBI` | `HDFC` | `Janata Sahakari`, each with live net cashflow, income/expense totals, and its own `.xlsx` sheet tab.
-- **Income & Expense Tracking**: Track **Salary**, **Bank Interest**, **Share Dividend**, **Freelance / Bonus**, and **Refund / Cashback** alongside all expense categories.
-- **Smart Quick-Add Bar** (`⌘K` / `Ctrl+K`): Type phrases like `65000 salary sbi`, `420 interest hdfc`, `1850 dividend`, or `240 coffee janata upi` — auto-detects type, bank, category, and date.
-- **Interactive Dashboard**: Total Income, Expenses vs Budget, Net Cashflow + savings %, grouped **Income vs Expense trend** chart, and **Expense / Income** category donut chart.
-- **Real Styled 4-Sheet `.xlsx`** (local Python engine + SheetJS client-side fallback for GitHub Pages / mobile):
-  1. `Summary` — bank-wise Income, Expense, Net Balance with live formulas + category breakdown
-  2. `SBI` — separate Income & Expense columns, frozen header, auto-filter, `=SUM()` totals
-  3. `HDFC` — same layout for HDFC
-  4. `Janata Sahakari` — same layout for Janata Sahakari
-- **Google Drive Sync (OAuth 2.0)**: Auto-syncs directly to Google Drive using the minimal `drive.file` scope (plus **Push**, **Pull**, and **Open in Drive**).
-- **Mobile PWA Ready**: Add to Home Screen on iPhone or Android from GitHub Pages.
+## Why SpendVibe?
+- **`.xlsx` is the Source of Truth**: Directly reads and writes a real styled Excel workbook (`SpendVibe.xlsx`) in Google Drive using [ExcelJS](https://github.com/exceljs/exceljs).
+- **Zero Browser Storage**: `0 cookies`, `0 localStorage`, `0 sessionStorage`, `0 IndexedDB`. Tokens and data exist strictly in memory while the tab is open and are pulled fresh from Drive.
+- **3 Bank Accounts on Separate Sheets**:
+  1. `Summary` — Bank-wise balances (`Opening`, `Income`, `Expense`, `Net Flow`, `Closing`) using live Excel formulas, plus monthly cashflow and category breakdowns.
+  2. `SBI` — State Bank of India ledger with editable opening balance (`A4`), separate Income/Expense columns, running balance formula on every row, frozen header, and auto-filter.
+  3. `HDFC` — Same layout for HDFC Bank.
+  4. `Janata Sahakari` — Same layout for Janata Sahakari Bank.
+- **Income & Expense Tracking**: Track salaries, interest, dividends, freelance income, refunds, and all expense categories in INR (`₹`).
+- **Desktop & Phone Friendly**: Installable PWA layout with a responsive desktop ledger table, mobile transaction cards, sticky bottom `+ Income` / `− Expense` bar, crisp SVG charts, and light/dark theme toggle.
+- **Safe Conflict Detection**: Checks Google Drive `md5Checksum` / `modifiedTime` before overwriting so edits made on Excel/Sheets elsewhere are never silently clobbered.
 
-## Quick Start
-```bash
-cd ~/Projects/expense_tracker
-./start.sh
+## Project Structure
 ```
-Then open **http://localhost:8080** in your browser.
+├── index.html          # App shell, views & responsive modals
+├── styles.css          # Light/dark design system (mobile-first)
+├── config.js           # Optional public OAuth Client ID & Drive file defaults
+├── manifest.json       # PWA manifest for Add to Home Screen
+├── icon.svg            # App icon
+└── js/
+    ├── constants.js    # Banks, categories, INR & flexible date/number helpers
+    ├── xlsx-engine.js  # Styled 4-sheet ExcelJS builder & flexible parser
+    ├── drive-client.js # Pure in-memory Google Drive v3 OAuth 2.0 client
+    ├── charts.js       # Zero-dependency responsive SVG charts
+    └── app.js          # In-memory state, rendering & event wiring
+```
 
-## Connect Google Drive (Optional, ~3 minutes)
-1. Click **Drive: Setup** in the top bar.
-2. Follow the in-app **3-minute setup guide** to enable the Google Drive API and create a Web Application OAuth 2.0 Client ID with authorized origin `http://localhost:8080`.
-3. Paste your Client ID and click **Connect Google Drive**. SpendVibe creates `SpendVibe Expenses/Daily_Expenses.xlsx` and updates it automatically whenever you add, edit, or delete an expense.
+## Quick Start (Local)
+No build tools or package installation required:
+```bash
+python3 -m http.server 8080
+```
+Open **http://localhost:8080**.
 
-No OAuth setup needed if you prefer **Download `.xlsx` / Import `.xlsx`** with Google Drive for Desktop.
+## Hosting on GitHub Pages (Desktop + Phone)
+1. Push this repo to GitHub (`main` branch).
+2. Enable **Settings → Pages → Deploy from branch (`main`, `/root`)**.
+3. Open `https://<username>.github.io/spendvibe/` on desktop or phone.
+4. On iPhone (Safari → Share → **Add to Home Screen**) or Android (Chrome → **Install app**).
+
+## Connecting Google Drive (3-Minute Setup)
+1. In [Google Cloud Console](https://console.cloud.google.com/), create/select a project and enable **Google Drive API**.
+2. Configure the **OAuth consent screen** (External) and add your Gmail as a **Test User**.
+3. Create an **OAuth 2.0 Client ID** → **Web application**.
+4. Add your app origin under **Authorized JavaScript origins**:
+   - Local: `http://localhost:8080`
+   - GitHub Pages: `https://<username>.github.io`
+5. Paste the public Client ID into SpendVibe's **Connect Google Drive** modal — or save it in [`config.js`](./config.js) so you only need one tap when opening the app on desktop or phone.
+
+> **Tip**: Leave the Drive File Link blank to auto-create `SpendVibe/SpendVibe.xlsx` using minimal `drive.file` scope. To open an existing `.xlsx` created outside SpendVibe, paste its Drive URL and enable the broader `drive` access checkbox.
+
+## Local `.xlsx` Mode
+You can also click **Open .xlsx** or **Start Blank** without configuring Google OAuth. Data stays strictly in memory until you click **Download .xlsx**.
