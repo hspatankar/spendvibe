@@ -9,6 +9,7 @@
 
   const C = global.SpendVibeConstants;
   const X = global.SpendVibeXLSX;
+  const I = global.SpendVibeImporter;
   const D = global.SpendVibeDrive;
   const Charts = global.SpendVibeCharts;
 
@@ -29,6 +30,11 @@
     conflict: false,
     authExpired: false,
     warnings: [],
+    importState: {
+      fileName: "",
+      rows: [],
+      filter: "all", // "all" | "new" | "duplicate"
+    },
     theme: global.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light",
   };
 
@@ -40,17 +46,17 @@
 
   function cacheElements() {
     [
-      "localFileInput",
+      "localFileInput", "statementFileInput",
       "driveStatusBtn", "driveStatusDot", "driveStatusText",
-      "refreshBtn", "downloadBtn", "themeToggleBtn", "themeIconSun", "themeIconMoon",
+      "refreshBtn", "importHeaderBtn", "downloadBtn", "themeToggleBtn", "themeIconSun", "themeIconMoon",
       "alertBanner", "alertBannerText", "alertBannerActions",
       "welcomeView", "welcomeConnectDriveBtn", "welcomeOpenLocalBtn", "welcomeBlankBtn",
       "appView", "bankTabs", "prevMonthBtn", "nextMonthBtn", "monthLabelText", "allMonthsBtn",
       "desktopAddIncomeBtn", "desktopAddExpenseBtn",
       "kpiGrid", "bankStrip", "trendChart", "donutChart", "donutTypeToggle",
-      "ledgerTitle", "searchInput", "typeFilter", "categoryFilter",
+      "ledgerTitle", "searchInput", "typeFilter", "categoryFilter", "ledgerImportBtn",
       "ledgerTableHead", "ledgerTableBody", "ledgerMobileList", "ledgerEmpty",
-      "sourceLabel", "footerOpeningBtn", "footerImportBtn", "footerDownloadBtn", "footerDriveBtn",
+      "sourceLabel", "footerOpeningBtn", "footerStatementBtn", "footerImportBtn", "footerDownloadBtn", "footerDriveBtn",
       "mobileFabBar", "mobileAddIncomeBtn", "mobileAddExpenseBtn",
       "txModal", "txModalTitle", "txForm", "txIdInput", "txTypeIncomeBtn", "txTypeExpenseBtn",
       "txAmountInput", "txBankInput", "txDateInput", "txCategoryInput", "txModeInput",
@@ -60,6 +66,10 @@
       "driveFolderInput", "driveFileNameInput", "driveFullScopeInput",
       "originDisplay", "copyOriginBtn", "driveActionsRow", "driveOpenLink",
       "drivePullBtn", "drivePushBtn", "driveDisconnectBtn", "driveConnectSubmitBtn",
+      "importModal", "importDropzone", "importDropTitle", "importDropHint",
+      "importPreviewSection", "importSummaryBar", "importFilterToggle",
+      "importSelectNewBtn", "importSelectNoneBtn", "importBulkBankSelect", "importApplyBankBtn",
+      "importTableBody", "importMobileList", "importChooseAnotherBtn", "importConfirmBtn",
       "toastContainer",
     ].forEach((id) => {
       el[id] = $(id);
@@ -267,6 +277,7 @@
     }
 
     el.refreshBtn.classList.toggle("hidden", state.mode !== "drive");
+    el.importHeaderBtn.classList.toggle("hidden", state.mode === "welcome");
     el.downloadBtn.classList.toggle("hidden", state.mode === "welcome");
   }
 
@@ -914,6 +925,229 @@
     toast("Disconnected & cleared all data from memory.", "default", 3000);
   }
 
+  /* ---------------- Statement / .xlsx Import Modal ---------------- */
+  function resetImportModalUI() {
+    state.importState = { fileName: "", rows: [], filter: "all" };
+    el.importDropzone.classList.remove("hidden");
+    el.importPreviewSection.classList.add("hidden");
+    el.importChooseAnotherBtn.classList.add("hidden");
+    el.importDropTitle.textContent = "Tap to choose or drag & drop a file";
+    el.importDropHint.textContent = "Supports .xlsx and .csv • Parsed strictly in memory";
+    el.importConfirmBtn.disabled = true;
+    el.importConfirmBtn.textContent = "Import 0 Entries";
+    el.importBulkBankSelect.innerHTML = C.BANKS.map(
+      (b) => `<option value="${C.escapeHtml(b.id)}">${C.escapeHtml(b.name)}</option>`
+    ).join("");
+    el.importBulkBankSelect.value = state.activeBank === "ALL" ? C.BANKS[0].id : state.activeBank;
+  }
+
+  function openImportModal() {
+    resetImportModalUI();
+    openModal("importModal");
+  }
+
+  function recheckImportDuplicates() {
+    const prevSelection = new Map(state.importState.rows.map((r) => [r.tempId, r.selected]));
+    const prevStatus = new Map(state.importState.rows.map((r) => [r.tempId, r.dupStatus]));
+    const retagged = I.tagDuplicates(state.importState.rows, state.transactions);
+    state.importState.rows = retagged.map((r) => {
+      // If status changed (e.g. switched bank), adopt recommended checkbox state; otherwise keep user's choice
+      if (prevStatus.get(r.tempId) === r.dupStatus && prevSelection.has(r.tempId)) {
+        return { ...r, selected: prevSelection.get(r.tempId) };
+      }
+      return r;
+    });
+  }
+
+  function categoryOptionsHtml(type, selected) {
+    const list = type === "Income" ? C.INCOME_CATEGORIES : C.EXPENSE_CATEGORIES;
+    const opts = selected && !list.includes(selected) ? [selected, ...list] : list;
+    return opts
+      .map((cat) => `<option value="${C.escapeHtml(cat)}" ${cat === selected ? "selected" : ""}>${C.escapeHtml(cat)}</option>`)
+      .join("");
+  }
+
+  function bankOptionsHtml(selected) {
+    return C.BANKS.map(
+      (b) => `<option value="${C.escapeHtml(b.id)}" ${b.id === selected ? "selected" : ""}>${C.escapeHtml(b.name)}</option>`
+    ).join("");
+  }
+
+  function renderImportPreview() {
+    const rows = state.importState.rows;
+    const filter = state.importState.filter;
+
+    const total = rows.length;
+    const newCount = rows.filter((r) => r.dupStatus !== "duplicate").length;
+    const dupCount = rows.filter((r) => r.dupStatus === "duplicate").length;
+    const selectedRows = rows.filter((r) => r.selected);
+    const selInc = C.roundMoney(selectedRows.filter((r) => r.type === "Income").reduce((s, r) => s + r.amount, 0));
+    const selExp = C.roundMoney(selectedRows.filter((r) => r.type === "Expense").reduce((s, r) => s + r.amount, 0));
+
+    el.importSummaryBar.innerHTML = `
+      <span class="import-stat">${C.escapeHtml(state.importState.fileName)} · ${total} found</span>
+      <span class="import-stat new">${newCount} new</span>
+      ${dupCount > 0 ? `<span class="import-stat dup">${dupCount} duplicate${dupCount === 1 ? "" : "s"}</span>` : ""}
+      <span class="import-stat inc tabular">+${C.escapeHtml(C.formatShortINR(selInc))}</span>
+      <span class="import-stat exp tabular">−${C.escapeHtml(C.formatShortINR(selExp))}</span>
+    `;
+
+    el.importFilterToggle.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.impFilter === filter);
+    });
+
+    el.importConfirmBtn.disabled = selectedRows.length === 0;
+    el.importConfirmBtn.textContent = `Import ${selectedRows.length} Entr${selectedRows.length === 1 ? "y" : "ies"}`;
+
+    const visible = rows.filter((r) => {
+      if (filter === "new") return r.dupStatus !== "duplicate";
+      if (filter === "duplicate") return r.dupStatus === "duplicate";
+      return true;
+    });
+
+    if (visible.length === 0) {
+      el.importTableBody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--text-muted)">No rows in this filter.</td></tr>`;
+      el.importMobileList.innerHTML = `<div class="empty-state" style="padding:24px 12px"><p style="margin:0">No rows in this filter.</p></div>`;
+      return;
+    }
+
+    const statusBadge = (st) => {
+      if (st === "duplicate") return `<span class="badge-status duplicate" title="Exact match already in your workbook">Duplicate</span>`;
+      if (st === "similar") return `<span class="badge-status similar" title="Same bank & amount within ±2 days">Similar</span>`;
+      return `<span class="badge-status new">New</span>`;
+    };
+
+    el.importTableBody.innerHTML = visible
+      .map((r) => {
+        const isInc = r.type === "Income";
+        return `
+          <tr class="${r.dupStatus === "duplicate" ? "row-dup" : ""}">
+            <td><input type="checkbox" data-imp-check="${C.escapeHtml(r.tempId)}" ${r.selected ? "checked" : ""} aria-label="Select row" /></td>
+            <td>${statusBadge(r.dupStatus)}</td>
+            <td class="tabular" style="white-space:nowrap">${C.escapeHtml(C.formatDisplayDate(r.date))}</td>
+            <td><select data-imp-bank="${C.escapeHtml(r.tempId)}" aria-label="Bank">${bankOptionsHtml(r.bank)}</select></td>
+            <td>
+              <div class="import-desc-cell" title="${C.escapeHtml(r.description)}">${C.escapeHtml(r.description)}</div>
+              ${r.notes ? `<div class="import-subnote" title="${C.escapeHtml(r.notes)}">${C.escapeHtml(r.notes)}</div>` : ""}
+            </td>
+            <td><select data-imp-cat="${C.escapeHtml(r.tempId)}" aria-label="Category">${categoryOptionsHtml(r.type, r.category)}</select></td>
+            <td class="num tabular ${isInc ? "amount-income" : "amount-expense"}">${isInc ? "+" : "−"}${C.escapeHtml(C.formatINR(r.amount))}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    el.importMobileList.innerHTML = visible
+      .map((r) => {
+        const isInc = r.type === "Income";
+        return `
+          <div class="import-card ${r.dupStatus === "duplicate" ? "row-dup" : ""}">
+            <div class="import-card-top">
+              <input type="checkbox" data-imp-check="${C.escapeHtml(r.tempId)}" ${r.selected ? "checked" : ""} aria-label="Select row" style="margin-top:2px" />
+              <div class="import-card-info">
+                <div class="import-card-title">${C.escapeHtml(r.description)}</div>
+                <div class="import-card-meta">
+                  ${statusBadge(r.dupStatus)}
+                  <span class="tabular">${C.escapeHtml(C.formatDisplayDate(r.date))}</span>
+                  <span>•</span>
+                  <span>${C.escapeHtml(r.mode)}</span>
+                </div>
+              </div>
+              <div class="tabular ${isInc ? "amount-income" : "amount-expense"}" style="font-weight:800;font-size:13.5px;white-space:nowrap">
+                ${isInc ? "+" : "−"}${C.escapeHtml(C.formatINR(r.amount))}
+              </div>
+            </div>
+            <div class="import-card-bottom">
+              <select data-imp-bank="${C.escapeHtml(r.tempId)}" aria-label="Bank">${bankOptionsHtml(r.bank)}</select>
+              <select data-imp-cat="${C.escapeHtml(r.tempId)}" aria-label="Category">${categoryOptionsHtml(r.type, r.category)}</select>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  async function processStatementFile(file) {
+    if (!file) return;
+    el.importDropTitle.textContent = "Reading file...";
+    el.importDropHint.textContent = file.name;
+    try {
+      const defaultBank = state.activeBank === "ALL" ? C.BANKS[0].id : state.activeBank;
+      const res = await I.parseUploadedFile(file, {
+        defaultBank,
+        existingTransactions: state.transactions,
+      });
+      state.importState = {
+        fileName: res.fileName,
+        rows: res.rows,
+        filter: "all",
+      };
+      el.importBulkBankSelect.value = res.detectedBank;
+      el.importDropzone.classList.add("hidden");
+      el.importPreviewSection.classList.remove("hidden");
+      el.importChooseAnotherBtn.classList.remove("hidden");
+      renderImportPreview();
+    } catch (err) {
+      el.importDropTitle.textContent = "Tap to choose or drag & drop a file";
+      el.importDropHint.textContent = "Supports .xlsx and .csv • Parsed strictly in memory";
+      toast(err.message || "Could not parse statement file.", "error", 5500);
+    }
+  }
+
+  async function handleStatementInputChange(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) await processStatementFile(file);
+  }
+
+  async function handleImportConfirm() {
+    const chosen = state.importState.rows.filter((r) => r.selected);
+    if (chosen.length === 0) return;
+
+    const existingIds = new Set(state.transactions.map((t) => t.id));
+    const addedMonths = new Set();
+
+    const newRecords = chosen.map((r, idx) => {
+      let id = r.sourceId && !existingIds.has(r.sourceId) ? r.sourceId : C.generateId();
+      while (existingIds.has(id)) id = C.generateId();
+      existingIds.add(id);
+      addedMonths.add(r.date.slice(0, 7));
+
+      return {
+        id,
+        bank: r.bank,
+        date: r.date,
+        type: r.type,
+        category: r.category,
+        mode: r.mode || "UPI",
+        description: r.description,
+        notes: r.notes || "",
+        amount: C.roundMoney(r.amount),
+        createdAt: `${r.date}T12:00:${String(idx % 60).padStart(2, "0")}.000Z`,
+      };
+    });
+
+    state.transactions = C.sortTransactions([...state.transactions, ...newRecords]);
+
+    if (addedMonths.size === 1) {
+      state.selectedMonth = [...addedMonths][0];
+    } else if (addedMonths.size > 1) {
+      state.selectedMonth = "all";
+    }
+
+    closeModal("importModal");
+    renderAll();
+
+    const synced = await saveToDriveIfConnected({ quiet: true });
+    toast(
+      synced && state.mode === "drive"
+        ? `Imported ${newRecords.length} entr${newRecords.length === 1 ? "y" : "ies"} & synced to Drive!`
+        : `Imported ${newRecords.length} entr${newRecords.length === 1 ? "y" : "ies"} into memory.`,
+      "success",
+      3600
+    );
+  }
+
   /* ---------------- Local .xlsx Mode ---------------- */
   async function handleLocalFileSelected(e) {
     const file = e.target.files?.[0];
@@ -958,12 +1192,15 @@
     el.themeToggleBtn.addEventListener("click", toggleTheme);
     el.driveStatusBtn.addEventListener("click", openDriveModal);
     el.refreshBtn.addEventListener("click", () => pullFromDrive());
+    el.importHeaderBtn.addEventListener("click", openImportModal);
+    el.ledgerImportBtn.addEventListener("click", openImportModal);
     el.downloadBtn.addEventListener("click", downloadCurrentWorkbook);
 
     el.welcomeConnectDriveBtn.addEventListener("click", openDriveModal);
     el.welcomeOpenLocalBtn.addEventListener("click", () => el.localFileInput.click());
     el.welcomeBlankBtn.addEventListener("click", startBlankWorkbook);
     el.localFileInput.addEventListener("change", handleLocalFileSelected);
+    el.statementFileInput.addEventListener("change", handleStatementInputChange);
 
     // Bank tabs delegation
     el.bankTabs.addEventListener("click", (e) => {
@@ -1035,9 +1272,89 @@
 
     // Footer links
     el.footerOpeningBtn.addEventListener("click", openOpeningModal);
+    el.footerStatementBtn.addEventListener("click", openImportModal);
     el.footerImportBtn.addEventListener("click", () => el.localFileInput.click());
     el.footerDownloadBtn.addEventListener("click", downloadCurrentWorkbook);
     el.footerDriveBtn.addEventListener("click", openDriveModal);
+
+    // Import statement modal
+    el.importDropzone.addEventListener("click", () => el.statementFileInput.click());
+    el.importDropzone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.statementFileInput.click();
+      }
+    });
+    el.importDropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      el.importDropzone.classList.add("dragover");
+    });
+    el.importDropzone.addEventListener("dragleave", () => {
+      el.importDropzone.classList.remove("dragover");
+    });
+    el.importDropzone.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      el.importDropzone.classList.remove("dragover");
+      const file = e.dataTransfer?.files?.[0];
+      if (file) await processStatementFile(file);
+    });
+    el.importChooseAnotherBtn.addEventListener("click", () => {
+      el.statementFileInput.click();
+    });
+    el.importFilterToggle.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-imp-filter]");
+      if (!btn) return;
+      state.importState.filter = btn.dataset.impFilter;
+      renderImportPreview();
+    });
+    el.importSelectNewBtn.addEventListener("click", () => {
+      state.importState.rows.forEach((r) => {
+        r.selected = r.dupStatus !== "duplicate";
+      });
+      renderImportPreview();
+    });
+    el.importSelectNoneBtn.addEventListener("click", () => {
+      state.importState.rows.forEach((r) => {
+        r.selected = false;
+      });
+      renderImportPreview();
+    });
+    el.importApplyBankBtn.addEventListener("click", () => {
+      const bank = el.importBulkBankSelect.value;
+      state.importState.rows.forEach((r) => {
+        r.bank = bank;
+      });
+      recheckImportDuplicates();
+      renderImportPreview();
+    });
+    el.importConfirmBtn.addEventListener("click", handleImportConfirm);
+
+    const onImportPreviewChange = (e) => {
+      const chk = e.target.closest("[data-imp-check]");
+      if (chk) {
+        const row = state.importState.rows.find((r) => r.tempId === chk.dataset.impCheck);
+        if (row) row.selected = chk.checked;
+        renderImportPreview();
+        return;
+      }
+      const bankSel = e.target.closest("[data-imp-bank]");
+      if (bankSel) {
+        const row = state.importState.rows.find((r) => r.tempId === bankSel.dataset.impBank);
+        if (row) {
+          row.bank = bankSel.value;
+          recheckImportDuplicates();
+          renderImportPreview();
+        }
+        return;
+      }
+      const catSel = e.target.closest("[data-imp-cat]");
+      if (catSel) {
+        const row = state.importState.rows.find((r) => r.tempId === catSel.dataset.impCat);
+        if (row) row.category = catSel.value;
+      }
+    };
+    el.importTableBody.addEventListener("change", onImportPreviewChange);
+    el.importMobileList.addEventListener("change", onImportPreviewChange);
 
     // Transaction modal
     el.txTypeIncomeBtn.addEventListener("click", () => setModalTxType("Income"));

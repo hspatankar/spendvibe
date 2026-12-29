@@ -18,8 +18,10 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Hidden local .xlsx file input -->
+  <!-- Hidden local .xlsx file input (replaces workspace) -->
   <input type="file" id="localFileInput" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden" />
+  <!-- Hidden bank statement / .xlsx upload input (merges missing entries) -->
+  <input type="file" id="statementFileInput" accept=".xlsx,.csv,.xls,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" class="hidden" />
 
   <!-- Top Navigation -->
   <header class="topbar">
@@ -42,6 +44,14 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12a9 9 0 1 1-2.64-6.36" />
             <polyline points="21 3 21 9 15 9" />
+          </svg>
+        </button>
+
+        <button id="importHeaderBtn" class="icon-btn hidden" type="button" title="Upload .xlsx or bank statement" aria-label="Import bank statement">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
           </svg>
         </button>
 
@@ -209,6 +219,14 @@
             <select id="categoryFilter" class="filter-select" aria-label="Filter by category">
               <option value="all">All Categories</option>
             </select>
+            <button id="ledgerImportBtn" class="btn btn-secondary btn-sm" type="button" title="Upload .xlsx or CSV bank statement to add missing entries">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+              Import Statement
+            </button>
           </div>
         </div>
 
@@ -232,6 +250,7 @@
         </div>
         <div class="footer-links">
           <button id="footerOpeningBtn" class="footer-link" type="button">Opening Balances</button>
+          <button id="footerStatementBtn" class="footer-link" type="button">Upload Statement (.xlsx/.csv)</button>
           <button id="footerImportBtn" class="footer-link" type="button">Open Local .xlsx</button>
           <button id="footerDownloadBtn" class="footer-link" type="button">Download .xlsx</button>
           <button id="footerDriveBtn" class="footer-link" type="button">Google Drive Settings</button>
@@ -405,6 +424,82 @@
     </div>
   </div>
 
+  <!-- Import Statement / .xlsx Modal -->
+  <div id="importModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-panel modal-wide">
+      <div class="modal-head">
+        <h3 id="importModalTitle">Upload Statement or .xlsx</h3>
+        <button class="icon-btn" type="button" data-close-modal="importModal" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <p class="help-text" style="margin:0">
+          Forgot to log expenses or income? Upload an <strong>.xlsx</strong> or <strong>.csv</strong> bank statement (SBI, HDFC, Janata Sahakari) or a previous SpendVibe workbook. Duplicates are auto-detected and skipped before merging into your Google Drive <code>.xlsx</code>.
+        </p>
+
+        <div id="importDropzone" class="dropzone" role="button" tabindex="0">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
+          <strong id="importDropTitle">Tap to choose or drag &amp; drop a file</strong>
+          <span id="importDropHint">Supports .xlsx and .csv • Parsed strictly in memory</span>
+        </div>
+
+        <div id="importPreviewSection" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+          <div id="importSummaryBar" class="import-summary-bar"></div>
+
+          <div class="import-controls">
+            <div class="import-controls-left">
+              <div class="seg-toggle" id="importFilterToggle">
+                <button type="button" data-imp-filter="all" class="active">All</button>
+                <button type="button" data-imp-filter="new">New Only</button>
+                <button type="button" data-imp-filter="duplicate">Duplicates</button>
+              </div>
+              <button id="importSelectNewBtn" class="btn btn-secondary btn-sm" type="button">Select New</button>
+              <button id="importSelectNoneBtn" class="btn btn-ghost btn-sm" type="button">Clear</button>
+            </div>
+            <div class="import-controls-right">
+              <label for="importBulkBankSelect" style="font-size:12px;font-weight:700;color:var(--text-muted)">Set bank:</label>
+              <select id="importBulkBankSelect" class="filter-select" style="height:32px;font-size:12px"></select>
+              <button id="importApplyBankBtn" class="btn btn-secondary btn-sm" type="button">Apply All</button>
+            </div>
+          </div>
+
+          <div class="import-table-wrap">
+            <table class="import-table">
+              <thead>
+                <tr>
+                  <th style="width:34px"></th>
+                  <th>Status</th>
+                  <th>Date</th>
+                  <th>Bank</th>
+                  <th>Description</th>
+                  <th>Category</th>
+                  <th class="num">Amount</th>
+                </tr>
+              </thead>
+              <tbody id="importTableBody"></tbody>
+            </table>
+          </div>
+
+          <div id="importMobileList" class="import-mobile-list"></div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button id="importChooseAnotherBtn" class="btn btn-secondary hidden" type="button">Choose Another File</button>
+        <div class="modal-foot-right">
+          <button class="btn btn-secondary" type="button" data-close-modal="importModal">Cancel</button>
+          <button id="importConfirmBtn" class="btn btn-income" type="button" disabled>Import 0 Entries</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Stack -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
@@ -416,6 +511,7 @@
   <script src="config.js"></script>
   <script src="js/constants.js"></script>
   <script src="js/xlsx-engine.js"></script>
+  <script src="js/statement-importer.js"></script>
   <script src="js/drive-client.js"></script>
   <script src="js/charts.js"></script>
   <script src="js/app.js"></script>
