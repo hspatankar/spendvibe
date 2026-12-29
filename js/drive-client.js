@@ -1,14 +1,14 @@
 /**
  * Pure in-memory Google Drive v3 OAuth 2.0 client.
  *
- * STRICT PRIVACY GUARANTEE:
- * - Zero cookies
- * - Zero localStorage
- * - Zero sessionStorage
- * - Zero IndexedDB
- *
- * Access tokens, file metadata, and workbook bytes exist solely in RAM
- * for the lifetime of the open browser tab.
+ * SECURITY & PRIVACY GUARANTEE:
+ * - ZERO financial data (transactions, balances, categories) is ever stored in cookies or browser storage.
+ * - ZERO cookies are used.
+ * - Non-sensitive connection pointers (Client ID, File ID, folder/file name) are saved in localStorage
+ *   so you never need to expose them in a public repo or retype them after opening a new tab.
+ * - The short-lived (~1 hr) OAuth access token is kept ONLY in sessionStorage:
+ *   it survives page refreshes in the same tab (auto-pulling your .xlsx without reconnecting)
+ *   and is automatically wiped when you close the tab.
  */
 (function (global) {
   "use strict";
@@ -20,6 +20,27 @@
   const SCOPE_FILE = "https://www.googleapis.com/auth/drive.file";
   const SCOPE_FULL = "https://www.googleapis.com/auth/drive";
 
+  const CONN_STORAGE_KEY = "spendvibe_conn_v1";
+  const TOKEN_SESSION_KEY = "spendvibe_tok_v1";
+
+  function safeReadJson(storage, key) {
+    try {
+      const raw = storage?.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function safeWriteJson(storage, key, val) {
+    try {
+      if (val == null) storage?.removeItem(key);
+      else storage?.setItem(key, JSON.stringify(val));
+    } catch {
+      // ignore storage quota/privacy restrictions
+    }
+  }
+
   function escapeQuery(val) {
     return String(val).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
   }
@@ -27,28 +48,66 @@
   class DriveClient {
     constructor() {
       const cfg = global.SPENDVIBE_CONFIG || {};
-      this.clientId = String(cfg.GOOGLE_CLIENT_ID || "").trim();
-      this.fileId = C.extractDriveFileId(cfg.DRIVE_FILE_ID || "");
-      this.folderName = String(cfg.DRIVE_FOLDER_NAME || "SpendVibe").trim();
-      this.fileName = String(cfg.DRIVE_FILE_NAME || "SpendVibe.xlsx").trim();
-      this.useFullScope = Boolean(cfg.USE_FULL_DRIVE_SCOPE);
+      const saved = safeReadJson(global.localStorage, CONN_STORAGE_KEY) || {};
+      const tok = safeReadJson(global.sessionStorage, TOKEN_SESSION_KEY) || {};
+
+      // Non-sensitive connection pointers (saved locally, never financial data)
+      this.clientId = String(saved.clientId || cfg.GOOGLE_CLIENT_ID || "").trim();
+      this.fileId = C.extractDriveFileId(saved.fileId || cfg.DRIVE_FILE_ID || "");
+      this.folderName = String(saved.folderName || cfg.DRIVE_FOLDER_NAME || "SpendVibe").trim();
+      this.fileName = String(saved.fileName || cfg.DRIVE_FILE_NAME || "SpendVibe.xlsx").trim();
+      this.useFullScope = typeof saved.useFullScope === "boolean"
+        ? saved.useFullScope
+        : Boolean(cfg.USE_FULL_DRIVE_SCOPE);
 
       // Pure in-memory session state
       this.folderId = "";
       this.actualFileName = this.fileName;
       this.mimeType = XLSX_MIME;
-      this.webViewLink = "";
+      this.webViewLink = this.fileId ? `https://drive.google.com/file/d/${this.fileId}/view` : "";
       this.modifiedTime = "";
       this.md5Checksum = "";
       this.accountEmail = "";
       this.lastSyncedAt = "";
       this.isReadOnlySheet = false;
 
-      this.accessToken = "";
-      this.tokenExpiry = 0;
-      this.tokenScope = "";
+      // Tab-scoped sessionStorage token (survives F5 refresh, cleared on tab close)
+      const tokenValid = Boolean(tok.accessToken && Date.now() < Number(tok.tokenExpiry || 0) - 30_000);
+      this.accessToken = tokenValid ? tok.accessToken : "";
+      this.tokenExpiry = tokenValid ? Number(tok.tokenExpiry) : 0;
+      this.tokenScope = tokenValid ? String(tok.tokenScope || "") : "";
+      if (!tokenValid && tok.accessToken) {
+        safeWriteJson(global.sessionStorage, TOKEN_SESSION_KEY, null);
+      }
+
       this.tokenClient = null;
       this.tokenClientKey = "";
+    }
+
+    persistConnectionConfig() {
+      safeWriteJson(global.localStorage, CONN_STORAGE_KEY, {
+        clientId: this.clientId,
+        fileId: this.fileId,
+        folderName: this.folderName,
+        fileName: this.fileName,
+        useFullScope: this.useFullScope,
+      });
+    }
+
+    persistToken() {
+      if (this.accessToken && this.tokenExpiry) {
+        safeWriteJson(global.sessionStorage, TOKEN_SESSION_KEY, {
+          accessToken: this.accessToken,
+          tokenExpiry: this.tokenExpiry,
+          tokenScope: this.tokenScope,
+        });
+      } else {
+        safeWriteJson(global.sessionStorage, TOKEN_SESSION_KEY, null);
+      }
+    }
+
+    hasSavedConnection() {
+      return Boolean(this.clientId && this.clientId.endsWith(".googleusercontent.com"));
     }
 
     getDesiredScope() {
@@ -64,6 +123,8 @@
       if (Date.now() >= this.tokenExpiry - 30_000) {
         this.accessToken = "";
         this.tokenExpiry = 0;
+        this.tokenScope = "";
+        this.persistToken();
         return false;
       }
       return true;
@@ -96,6 +157,7 @@
       if (typeof useFullScope === "boolean") {
         this.useFullScope = useFullScope;
       }
+      this.persistConnectionConfig();
     }
 
     resetSession({ clearConfig = false } = {}) {
@@ -109,6 +171,7 @@
       this.accessToken = "";
       this.tokenExpiry = 0;
       this.tokenScope = "";
+      this.persistToken();
       this.accountEmail = "";
       this.modifiedTime = "";
       this.md5Checksum = "";
@@ -116,9 +179,11 @@
       this.isReadOnlySheet = false;
       this.folderId = "";
       if (clearConfig) {
+        this.clientId = "";
         this.fileId = "";
         this.webViewLink = "";
         this.actualFileName = this.fileName;
+        safeWriteJson(global.localStorage, CONN_STORAGE_KEY, null);
       }
     }
 
@@ -153,6 +218,7 @@
           const expiresIn = Number(resp.expires_in || 3500);
           this.tokenExpiry = Date.now() + expiresIn * 1000;
           this.tokenScope = scope;
+          this.persistToken();
           resolve(this.accessToken);
         };
 
@@ -188,6 +254,8 @@
       if (res.status === 401) {
         this.accessToken = "";
         this.tokenExpiry = 0;
+        this.tokenScope = "";
+        this.persistToken();
         const err = new Error("Google authorization expired. Tap Reconnect to sign in again.");
         err.code = "AUTH_EXPIRED";
         throw err;
@@ -313,6 +381,7 @@
       this.md5Checksum = meta.md5Checksum || "";
       this.webViewLink = meta.webViewLink || `https://drive.google.com/file/d/${meta.id}/view`;
       this.isReadOnlySheet = this.mimeType === GSHEET_MIME;
+      this.persistConnectionConfig();
     }
 
     /**
@@ -372,6 +441,8 @@
       if (res.status === 401) {
         this.accessToken = "";
         this.tokenExpiry = 0;
+        this.tokenScope = "";
+        this.persistToken();
         const err = new Error("Google authorization expired. Tap Reconnect.");
         err.code = "AUTH_EXPIRED";
         throw err;
@@ -445,6 +516,8 @@
       if (res.status === 401) {
         this.accessToken = "";
         this.tokenExpiry = 0;
+        this.tokenScope = "";
+        this.persistToken();
         const err = new Error("Google authorization expired. Tap Reconnect to save your change.");
         err.code = "AUTH_EXPIRED";
         throw err;

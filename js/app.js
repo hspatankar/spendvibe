@@ -1,8 +1,10 @@
 /**
  * SpendVibe main application controller.
  *
- * All state lives strictly in JavaScript RAM.
- * ZERO cookies, ZERO localStorage, ZERO sessionStorage, ZERO IndexedDB.
+ * Financial state lives strictly in JavaScript RAM (pulled fresh from Drive .xlsx).
+ * ZERO cookies, ZERO stored expense/income data, ZERO IndexedDB.
+ * Only non-sensitive Drive connection pointers use localStorage and the ~1 hr
+ * OAuth access token uses tab-scoped sessionStorage (auto-cleared on tab close).
  */
 (function (global) {
   "use strict";
@@ -50,7 +52,7 @@
       "driveStatusBtn", "driveStatusDot", "driveStatusText",
       "refreshBtn", "importHeaderBtn", "downloadBtn", "themeToggleBtn", "themeIconSun", "themeIconMoon",
       "alertBanner", "alertBannerText", "alertBannerActions",
-      "welcomeView", "welcomeConnectDriveBtn", "welcomeOpenLocalBtn", "welcomeBlankBtn",
+      "welcomeView", "welcomeConnectDriveBtn", "welcomeConnectDriveLabel", "welcomeDriveSettingsBtn", "welcomeOpenLocalBtn", "welcomeBlankBtn",
       "appView", "bankTabs", "prevMonthBtn", "nextMonthBtn", "monthLabelText", "allMonthsBtn",
       "desktopAddIncomeBtn", "desktopAddExpenseBtn",
       "kpiGrid", "bankStrip", "trendChart", "donutChart", "donutTypeToggle",
@@ -65,7 +67,7 @@
       "driveModal", "driveConnectedBox", "driveClientIdInput", "driveFileLinkInput",
       "driveFolderInput", "driveFileNameInput", "driveFullScopeInput",
       "originDisplay", "copyOriginBtn", "driveActionsRow", "driveOpenLink",
-      "drivePullBtn", "drivePushBtn", "driveDisconnectBtn", "driveConnectSubmitBtn",
+      "drivePullBtn", "drivePushBtn", "driveDisconnectBtn", "driveForgetBtn", "driveConnectSubmitBtn",
       "importModal", "importDropzone", "importDropTitle", "importDropHint",
       "importPreviewSection", "importSummaryBar", "importFilterToggle",
       "importSelectNewBtn", "importSelectNoneBtn", "importBulkBankSelect", "importApplyBankBtn",
@@ -604,6 +606,9 @@
 
     if (!inApp) {
       el.alertBanner.className = "banner hidden";
+      const hasSaved = D.isConfigured();
+      el.welcomeConnectDriveLabel.textContent = hasSaved ? "Sign in with Google" : "Connect Google Drive";
+      el.welcomeDriveSettingsBtn.classList.toggle("hidden", !hasSaved);
       return;
     }
 
@@ -808,7 +813,13 @@
     el.originDisplay.textContent = global.location.origin;
 
     const connected = state.mode === "drive" && Boolean(D.fileId);
-    el.driveActionsRow.classList.toggle("hidden", !connected);
+    const hasSaved = D.isConfigured();
+    el.driveActionsRow.classList.toggle("hidden", !(connected || hasSaved));
+    el.driveOpenLink.classList.toggle("hidden", !connected);
+    el.drivePullBtn.classList.toggle("hidden", !connected);
+    el.drivePushBtn.classList.toggle("hidden", !connected);
+    el.driveDisconnectBtn.classList.toggle("hidden", !connected);
+    el.driveForgetBtn.classList.toggle("hidden", !hasSaved);
     el.driveConnectedBox.classList.toggle("hidden", !connected);
 
     if (connected) {
@@ -1148,6 +1159,94 @@
     );
   }
 
+  function forgetDriveConfig() {
+    if (!global.confirm("Remove saved Google Client ID and Drive file link from this browser?")) {
+      return;
+    }
+    D.resetSession({ clearConfig: true });
+    state.mode = "welcome";
+    state.transactions = [];
+    state.openingBalances = { SBI: 0, HDFC: 0, "Janata Sahakari": 0 };
+    state.dirty = false;
+    state.conflict = false;
+    state.authExpired = false;
+    state.warnings = [];
+    closeModal("driveModal");
+    renderAll();
+    toast("Cleared saved Drive config & session token.", "default", 3000);
+  }
+
+  async function quickOneTapGoogleSignIn() {
+    if (!D.isConfigured()) {
+      openDriveModal();
+      return;
+    }
+    const btn = el.welcomeConnectDriveBtn;
+    btn.disabled = true;
+    el.welcomeConnectDriveLabel.textContent = "Connecting...";
+    setSyncing(true);
+    try {
+      await D.requestToken({ prompt: "" });
+      const { buffer, created } = await D.connectAndPull(() => X.buildWorkbookBuffer({
+        openingBalances: state.openingBalances,
+        transactions: state.transactions,
+      }));
+      const parsed = await X.parseWorkbookBuffer(buffer);
+      state.mode = "drive";
+      state.openingBalances = parsed.openingBalances;
+      state.transactions = parsed.transactions;
+      state.warnings = parsed.warnings;
+      state.dirty = false;
+      state.conflict = false;
+      state.authExpired = false;
+      pickInitialMonth();
+      toast(
+        created
+          ? `Created ${D.actualFileName} in Google Drive!`
+          : `Loaded ${parsed.transactions.length} entries from ${D.actualFileName}`,
+        "success",
+        3000
+      );
+    } catch (err) {
+      toast(err.message || "Could not sign in to Google Drive.", "error", 4500);
+      openDriveModal();
+    } finally {
+      btn.disabled = false;
+      setSyncing(false);
+      renderAll();
+    }
+  }
+
+  async function autoRestoreDriveSession() {
+    if (!D.isConfigured() || !D.hasValidToken()) return;
+    setSyncing(true);
+    el.welcomeConnectDriveLabel.textContent = "Loading .xlsx...";
+    try {
+      const { buffer } = await D.connectAndPull(() => X.buildWorkbookBuffer({
+        openingBalances: state.openingBalances,
+        transactions: state.transactions,
+      }));
+      const parsed = await X.parseWorkbookBuffer(buffer);
+      state.mode = "drive";
+      state.openingBalances = parsed.openingBalances;
+      state.transactions = parsed.transactions;
+      state.warnings = parsed.warnings;
+      state.dirty = false;
+      state.conflict = false;
+      state.authExpired = false;
+      pickInitialMonth();
+      toast(`Synced ${parsed.transactions.length} entries from Drive`, "success", 2200);
+    } catch (err) {
+      if (err.code !== "AUTH_EXPIRED") {
+        toast(err.message || "Could not auto-pull from Drive. Sign in to reconnect.", "warning", 4200);
+      }
+      state.mode = "welcome";
+    } finally {
+      setSyncing(false);
+      renderAll();
+    }
+  }
+
   /* ---------------- Local .xlsx Mode ---------------- */
   async function handleLocalFileSelected(e) {
     const file = e.target.files?.[0];
@@ -1196,7 +1295,11 @@
     el.ledgerImportBtn.addEventListener("click", openImportModal);
     el.downloadBtn.addEventListener("click", downloadCurrentWorkbook);
 
-    el.welcomeConnectDriveBtn.addEventListener("click", openDriveModal);
+    el.welcomeConnectDriveBtn.addEventListener("click", () => {
+      if (D.isConfigured()) quickOneTapGoogleSignIn();
+      else openDriveModal();
+    });
+    el.welcomeDriveSettingsBtn.addEventListener("click", openDriveModal);
     el.welcomeOpenLocalBtn.addEventListener("click", () => el.localFileInput.click());
     el.welcomeBlankBtn.addEventListener("click", startBlankWorkbook);
     el.localFileInput.addEventListener("change", handleLocalFileSelected);
@@ -1376,6 +1479,7 @@
       await saveToDriveIfConnected({ force: false });
     });
     el.driveDisconnectBtn.addEventListener("click", disconnectDrive);
+    el.driveForgetBtn.addEventListener("click", forgetDriveConfig);
     el.copyOriginBtn.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(global.location.origin);
@@ -1416,6 +1520,7 @@
     applyTheme();
     bindEvents();
     renderAll();
+    autoRestoreDriveSession();
   }
 
   if (document.readyState === "loading") {

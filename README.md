@@ -4,7 +4,11 @@ A clean, zero-browser-storage personal **income & expense tracker** for **deskto
 
 ## Why SpendVibe?
 - **`.xlsx` is the Source of Truth**: Directly reads and writes a real styled Excel workbook (`SpendVibe.xlsx`) in Google Drive using [ExcelJS](https://github.com/exceljs/exceljs).
-- **Zero Browser Storage**: `0 cookies`, `0 localStorage`, `0 sessionStorage`, `0 IndexedDB`. Tokens and data exist strictly in memory while the tab is open and are pulled fresh from Drive.
+- **Security & Privacy Model**:
+  - **Zero Financial Data in Browser**: `0 cookies`, and no transactions, opening balances, or categories are ever stored in `localStorage`, `sessionStorage`, or `IndexedDB` — every load pulls fresh from Google Drive.
+  - **Public-Repo Safe**: Keep `config.js` blank on public repos. Your Google OAuth Client ID and Drive file ID are saved only in your browser's `localStorage` (not in GitHub).
+  - **Tab-Only OAuth Token**: Your short-lived (~1 hr) Google access token lives strictly in `sessionStorage` — refreshing the page auto-pulls your `.xlsx` without reconnecting, and closing the tab wipes the token automatically.
+  - Use **Disconnect** to revoke the token immediately, or **Forget Saved Config** on shared devices.
 - **3 Bank Accounts on Separate Sheets**:
   1. `Summary` — Bank-wise balances (`Opening`, `Income`, `Expense`, `Net Flow`, `Closing`) using live Excel formulas, plus monthly cashflow and category breakdowns.
   2. `SBI` — State Bank of India ledger with editable opening balance (`A4`), separate Income/Expense columns, running balance formula on every row, frozen header, and auto-filter.
