@@ -48,3 +48,4 @@
 *.csv
 /tmp/workbooks/*
 /tmp/imports/*
+/coverage/
