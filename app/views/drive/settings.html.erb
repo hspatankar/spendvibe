@@ -15,7 +15,9 @@
         <% end %>
         <%= button_to "Pull Latest", sync_pull_path, method: :post, class: "btn btn-secondary btn-sm" %>
         <%= button_to "Disconnect", disconnect_drive_path, method: :post, class: "btn btn-danger btn-sm" %>
-        <%= button_to "Forget Credentials", forget_drive_path, method: :post, class: "btn btn-ghost btn-sm", data: { turbo_confirm: "Remove saved Google OAuth credentials from this server session?" } %>
+        <% unless @ds.env_oauth_configured? %>
+          <%= button_to "Forget Credentials", forget_drive_path, method: :post, class: "btn btn-ghost btn-sm", data: { turbo_confirm: "Remove saved Google OAuth credentials from this server session?" } %>
+        <% end %>
       </div>
     </div>
   <% end %>
@@ -29,20 +31,20 @@
       <%= form_with url: connect_drive_path, method: :post, local: true, style: "display:flex;flex-direction:column;gap:14px" do %>
         <% if @ds.env_oauth_configured? %>
           <div class="info-box" style="background:var(--income-soft);border-color:rgba(16,185,129,0.35)">
-            <strong>OAuth credentials loaded from environment (<code>.env</code>).</strong> Leave Client ID / Secret blank to use them automatically.
+            <strong>OAuth credentials loaded from <code>.env</code></strong> — no need to enter Client ID or Client Secret here.
+          </div>
+        <% else %>
+          <div class="field">
+            <label for="client_id">Google OAuth Client ID</label>
+            <input id="client_id" name="client_id" type="text" placeholder="1234567890-abc.apps.googleusercontent.com" value="<%= @ds.oauth_client_id %>" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label for="client_secret">Google OAuth Client Secret</label>
+            <input id="client_secret" name="client_secret" type="password" placeholder="GOCSPX-..." autocomplete="off">
+            <span class="help-text">Encrypted server-side with AES-256-GCM (never sent to the browser or committed to GitHub).</span>
           </div>
         <% end %>
-
-        <div class="field">
-          <label for="client_id">Google OAuth Client ID <%= "(optional — using .env)" if @ds.env_oauth_configured? %></label>
-          <input id="client_id" name="client_id" type="text" placeholder="1234567890-abc.apps.googleusercontent.com" value="<%= @ds.env_oauth_configured? ? '' : @ds.oauth_client_id %>" autocomplete="off">
-        </div>
-
-        <div class="field">
-          <label for="client_secret">Google OAuth Client Secret <%= "(optional — using .env)" if @ds.env_oauth_configured? %></label>
-          <input id="client_secret" name="client_secret" type="password" placeholder="GOCSPX-..." autocomplete="off">
-          <span class="help-text">Encrypted server-side with AES-256-GCM (never sent to the browser or committed to GitHub).</span>
-        </div>
 
         <div class="field">
           <label for="drive_file_link">Existing Drive .xlsx Link or File ID (optional)</label>
@@ -75,7 +77,7 @@
               <code><%= @callback_url %></code>
               <button type="button" class="kpi-edit-link" data-copy-text="<%= @callback_url %>">Copy</button>
             </li>
-            <li>Add <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> to <code>.env</code> (recommended) or paste them above.</li>
+            <li>Add <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> (or <code>CLIENT_ID</code> &amp; <code>CLIENT_SECRET</code>) to <code>.env</code>.</li>
           </ol>
         </details>
 

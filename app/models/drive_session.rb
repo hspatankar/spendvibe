@@ -16,9 +16,18 @@ class DriveSession < ApplicationRecord
     find_by(session_key: key)
   end
 
+  # Environment helpers (supports GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET or CLIENT_ID/CLIENT_SECRET)
+  def env_client_id
+    ENV["GOOGLE_CLIENT_ID"].to_s.strip.presence || ENV["CLIENT_ID"].to_s.strip.presence
+  end
+
+  def env_client_secret
+    ENV["GOOGLE_CLIENT_SECRET"].to_s.strip.presence || ENV["CLIENT_SECRET"].to_s.strip.presence
+  end
+
   # Encrypted attribute helpers
   def oauth_client_id
-    decrypt_value(client_id_encrypted).presence || ENV["GOOGLE_CLIENT_ID"].to_s.strip.presence
+    env_client_id || decrypt_value(client_id_encrypted).presence
   end
 
   def oauth_client_id=(val)
@@ -26,7 +35,7 @@ class DriveSession < ApplicationRecord
   end
 
   def oauth_client_secret
-    decrypt_value(client_secret_encrypted).presence || ENV["GOOGLE_CLIENT_SECRET"].to_s.strip.presence
+    env_client_secret || decrypt_value(client_secret_encrypted).presence
   end
 
   def oauth_client_secret=(val)
@@ -54,7 +63,7 @@ class DriveSession < ApplicationRecord
   end
 
   def env_oauth_configured?
-    ENV["GOOGLE_CLIENT_ID"].to_s.strip.present? && ENV["GOOGLE_CLIENT_SECRET"].to_s.strip.present?
+    env_client_id.present? && env_client_secret.present?
   end
 
   def token_valid?

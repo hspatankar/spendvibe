@@ -14,8 +14,10 @@ class DriveController < ApplicationController
     folder_name = params[:drive_folder_name].to_s.strip
     file_name = params[:drive_file_name].to_s.strip
 
-    @ds.oauth_client_id = client_id if client_id.present?
-    @ds.oauth_client_secret = client_secret if client_secret.present?
+    unless @ds.env_oauth_configured?
+      @ds.oauth_client_id = client_id if client_id.present?
+      @ds.oauth_client_secret = client_secret if client_secret.present?
+    end
     @ds.drive_folder_name = folder_name if folder_name.present?
     if file_name.present?
       @ds.drive_file_name = file_name.end_with?(".xlsx") ? file_name : "#{file_name}.xlsx"
@@ -34,7 +36,7 @@ class DriveController < ApplicationController
 
     @ds.save!
     unless @ds.oauth_configured?
-      return redirect_to drive_settings_path, alert: "Enter both Client ID and Client Secret (or set GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET in .env)."
+      return redirect_to drive_settings_path, alert: "Set GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (or CLIENT_ID / CLIENT_SECRET) in .env, or enter them below."
     end
 
     state = SecureRandom.hex(24)
