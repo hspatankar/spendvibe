@@ -10,6 +10,7 @@ require "securerandom"
 # and never have to reconnect Drive on page refresh or mobile reopen.
 class GoogleDriveService
   XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  GZIP_MIME = "application/gzip"
   GSHEET_MIME = "application/vnd.google-apps.spreadsheet"
   FOLDER_MIME = "application/vnd.google-apps.folder"
   SCOPE_FILE = "https://www.googleapis.com/auth/drive.file"
@@ -152,7 +153,86 @@ class GoogleDriveService
     meta
   end
 
+  # Uploads a database backup file into a dedicated Drive folder and keeps only the
+  # newest `keep` copies (default 2: latest and latest - 1).
+  def upload_backup!(filename:, binary_bytes:, folder_name: "SpendVibe DB Backups", prefix: "spendvibe_db_backup_", mime_type: GZIP_MIME, keep: 2)
+    ensure_valid_token!
+    folder_id = find_folder_by_name(folder_name) || create_folder(folder_name)
+    uploaded = upload_multipart_file(
+      name: filename,
+      mime_type: mime_type,
+      parent_id: folder_id,
+      binary_bytes: binary_bytes,
+      error_prefix: "Failed to upload database backup to Google Drive"
+    )
+
+    all_backups = fetch_backups_in_folder(folder_id, prefix: prefix)
+    kept = all_backups.first(keep)
+    stale = all_backups.drop(keep)
+    deleted = []
+    stale.each do |file|
+      delete_file!(file["id"])
+      deleted << file
+    end
+
+    { uploaded: uploaded, kept: kept, deleted: deleted }
+  end
+
+  def list_backups(folder_name: "SpendVibe DB Backups", prefix: "spendvibe_db_backup_")
+    ensure_valid_token!
+    folder_id = find_folder_by_name(folder_name)
+    return [] if folder_id.blank?
+
+    fetch_backups_in_folder(folder_id, prefix: prefix)
+  end
+
+  def delete_file!(file_id)
+    ensure_valid_token!
+    uri = URI.parse("#{DRIVE_API}/files/#{URI.encode_uri_component(file_id)}")
+    req = Net::HTTP::Delete.new(uri)
+    req["Authorization"] = "Bearer #{@ds.access_token}"
+    res = http_request(uri, req)
+    handle_error!(res, "Failed to delete old Drive backup")
+    true
+  end
+
   private
+
+  def fetch_backups_in_folder(folder_id, prefix:)
+    q = "'#{escape_q(folder_id)}' in parents and name contains '#{escape_q(prefix)}' and trashed = false"
+    uri = URI.parse("#{DRIVE_API}/files?q=#{URI.encode_www_form_component(q)}&orderBy=createdTime%20desc&fields=files(id,name,createdTime,size,webViewLink)&pageSize=50")
+    req = Net::HTTP::Get.new(uri)
+    req["Authorization"] = "Bearer #{@ds.access_token}"
+    res = http_request(uri, req)
+    handle_error!(res, "Failed to list Drive backups")
+    files = JSON.parse(res.body).fetch("files", [])
+    files
+      .select { |f| f["name"].to_s.start_with?(prefix) }
+      .sort_by { |f| [ f["createdTime"].to_s, f["name"].to_s ] }
+      .reverse
+  end
+
+  def upload_multipart_file(name:, mime_type:, parent_id:, binary_bytes:, error_prefix:)
+    boundary = "spendvibe_#{SecureRandom.hex(6)}"
+    metadata = { name: name, mimeType: mime_type, parents: [ parent_id ] }
+
+    body = (+"").b
+    body << "--#{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".b
+    body << JSON.generate(metadata).b
+    body << "\r\n--#{boundary}\r\nContent-Type: #{mime_type}\r\n\r\n".b
+    body << binary_bytes.b
+    body << "\r\n--#{boundary}--".b
+
+    uri = URI.parse("#{UPLOAD_API}/files?uploadType=multipart&fields=id,name,mimeType,createdTime,modifiedTime,size,md5Checksum,webViewLink")
+    req = Net::HTTP::Post.new(uri)
+    req["Authorization"] = "Bearer #{@ds.access_token}"
+    req["Content-Type"] = "multipart/related; boundary=#{boundary}"
+    req.body = body
+
+    res = http_request(uri, req)
+    handle_error!(res, error_prefix)
+    JSON.parse(res.body)
+  end
 
   def apply_token_response!(data)
     @ds.access_token = data["access_token"]

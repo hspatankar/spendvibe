@@ -2,6 +2,7 @@
 
 class ApplicationController < ActionController::Base
   allow_browser versions: :modern
+  before_action :authenticate_user!
   helper_method :current_drive_session, :pending_sync_count, :format_inr, :format_short_inr
 
   private

@@ -349,3 +349,20 @@ table.ledger-table { width: 100%; border-collapse: collapse; font-size: 13.5px; 
 .status-chip.failed, .status-chip.conflict { background: var(--expense-soft); color: var(--expense); }
 .status-chip.pending { background: var(--warning-soft); color: var(--warning); }
 .status-chip.archived { background: var(--bg-muted); color: var(--text-muted); }
+
+/* Devise Auth Pages */
+.auth-shell { min-height: calc(100vh - var(--topbar-h) - 120px); display: flex; align-items: center; justify-content: center; padding: 28px 16px; }
+.auth-card { width: 100%; max-width: 440px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); padding: 28px; }
+.auth-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.auth-brand img { width: 42px; height: 42px; border-radius: 12px; }
+.auth-title { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+.auth-subtitle { margin: 4px 0 0; font-size: 13.5px; color: var(--text-muted); }
+.auth-form { display: flex; flex-direction: column; gap: 14px; margin-top: 18px; }
+.auth-links { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--text-secondary); text-align: center; }
+.auth-links a { color: var(--accent); font-weight: 600; }
+.auth-links a:hover { text-decoration: underline; }
+.user-pill { display: none; }
+@media (min-width: 720px) { .user-pill { display: inline-flex; } }
+
+/* Allow yearly opening balance rows to wrap neatly beneath each bank account */
+.mgmt-row { flex-wrap: wrap; }

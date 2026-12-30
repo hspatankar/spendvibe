@@ -28,7 +28,7 @@ class XlsxRoundTripTest < ActiveSupport::TestCase
       tf.write(binary)
       tf.flush
       book = Roo::Spreadsheet.open(tf.path, extension: :xlsx)
-      assert_equal [ "Summary", "SBI", "HDFC", "Janata Sahakari", "ICICI Wealth", "Categories" ], book.sheets
+      assert_equal [ "Summary", "Opening Balances", "SBI", "HDFC", "Janata Sahakari", "ICICI Wealth", "Categories" ], book.sheets
 
       Zip::File.open(tf.path) do |zip|
         summary_xml = zip.read("xl/worksheets/sheet1.xml")
@@ -36,7 +36,7 @@ class XlsxRoundTripTest < ActiveSupport::TestCase
         assert_includes summary_xml, "<f>&#39;ICICI Wealth&#39;!I4</f>"
         assert_includes summary_xml, "<f>SUM(C6:C9)</f>"
 
-        sbi_xml = zip.read("xl/worksheets/sheet2.xml")
+        sbi_xml = zip.read("xl/worksheets/sheet3.xml")
         assert_includes sbi_xml, "<f>A4+G7-H7</f>"
         assert_includes sbi_xml, "<f>I7+G8-H8</f>"
       end

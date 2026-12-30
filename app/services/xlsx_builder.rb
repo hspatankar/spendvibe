@@ -12,7 +12,7 @@ class XlsxBuilder
   DATE_FMT = "dd-mmm-yyyy"
 
   def self.build_from_database(bank_accounts: nil, transactions: nil)
-    accts = bank_accounts || BankAccount.active.includes(:bank).to_a
+    accts = bank_accounts || BankAccount.active.includes(:bank, :yearly_opening_balances).to_a
     txs = transactions || Transaction.includes(:bank_account, :income_type, :expense_type, :payment_mode).chronological.to_a
     new(bank_accounts: accts, transactions: txs).to_binary
   end
@@ -30,6 +30,7 @@ class XlsxBuilder
     build_styles(pkg.workbook.styles)
 
     build_summary_sheet(pkg.workbook)
+    build_opening_balances_sheet(pkg.workbook)
     @bank_accounts.each do |account|
       build_account_sheet(pkg.workbook, account, @txs_by_account[account.id] || [])
     end
@@ -215,6 +216,47 @@ class XlsxBuilder
     end
   end
 
+  def build_opening_balances_sheet(wb)
+    wb.add_worksheet(name: "Opening Balances") do |ws|
+      ws.sheet_pr.tab_color = "2563EB"
+      ws.add_row [ "Yearly Opening Balances by Bank Account", "", "", "", "" ], style: @st[:title], height: 32
+      ws.merge_cells "A1:E1"
+      ws.add_row [ "Maintain starting balances per calendar year  •  Synced: #{@updated_label}", "", "", "", "" ], style: @st[:subtitle], height: 20
+      ws.merge_cells "A2:E2"
+      ws.add_row [ "" ], height: 8
+      ws.add_row [ "Year", "Account Sheet", "Bank", "Opening Balance (₹)", "Notes" ],
+        style: [ @st[:th_center], @st[:th_left], @st[:th_left], @st[:th_right], @st[:th_left] ],
+        height: 24
+
+      rows = []
+      @bank_accounts.each do |acct|
+        yobs = acct.yearly_opening_balances.sort_by(&:year)
+        if yobs.any?
+          yobs.each { |y| rows << [ y.year, acct.sheet_name, acct.bank.name, y.opening_balance.to_f.round(2), y.notes.to_s ] }
+        else
+          rows << [ Date.current.year, acct.sheet_name, acct.bank.name, acct.opening_balance.to_f.round(2), "Default opening balance" ]
+        end
+      end
+      rows.sort_by! { |r| [ -r[0], r[1].downcase ] }
+
+      rows.each_with_index do |row, idx|
+        sf = idx.odd? ? :odd : :even
+        ws.add_row row,
+          style: [ @st[:"center_#{sf}"], @st[:"bold_left_#{sf}"], @st[:"text_#{sf}"], @st[:"money_#{sf}"], @st[:"text_#{sf}"] ],
+          height: 21
+      end
+
+      ws.sheet_view.pane do |pane|
+        pane.top_left_cell = "A5"
+        pane.state = :frozen_split
+        pane.y_split = 4
+        pane.active_pane = :bottom_left
+      end
+      ws.auto_filter = "A4:E#{[ 4 + rows.size, 5 ].max}"
+      ws.column_widths 10, 24, 18, 22, 34
+    end
+  end
+
   def build_account_sheet(wb, account, txs)
     hex = clean_hex(account.color_hex)
     wb.add_worksheet(name: account.sheet_name) do |ws|
@@ -242,7 +284,7 @@ class XlsxBuilder
         height: 18
 
       ws.add_row [
-        account.opening_balance.to_f.round(2), "",
+        account.opening_balance_for_year(txs.first&.tx_date&.year || Date.current.year).to_f.round(2), "",
         "=SUM(G7:G#{sum_end})", "",
         "=SUM(H7:H#{sum_end})", "",
         "=C4-E4", "",

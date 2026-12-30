@@ -6,7 +6,7 @@ require "tempfile"
 # Reads any multi-sheet SpendVibe .xlsx workbook (including custom bank account sheets)
 # so Pull from Drive can cleanly merge into PostgreSQL.
 class XlsxParser
-  SKIP_SHEETS = %w[summary dashboard categories budgets overview].freeze
+  SKIP_SHEETS = %w[summary dashboard categories budgets overview opening\ balances].freeze
 
   def self.parse_binary(binary_bytes)
     Tempfile.create([ "spendvibe_pull_", ".xlsx" ], binmode: true) do |tf|
@@ -19,9 +19,14 @@ class XlsxParser
   def self.parse_file(path)
     xlsx = Roo::Spreadsheet.open(path, extension: :xlsx)
     sheets = []
+    yearly_opening_balances = []
 
     xlsx.sheets.each do |sheet_name|
       clean_name = sheet_name.to_s.strip
+      if clean_name.downcase == "opening balances"
+        yearly_opening_balances.concat(parse_opening_balances_sheet(xlsx.sheet(sheet_name)))
+        next
+      end
       next if SKIP_SHEETS.include?(clean_name.downcase)
 
       sheet = xlsx.sheet(sheet_name)
@@ -44,7 +49,42 @@ class XlsxParser
       }
     end
 
-    { sheets: sheets }
+    { sheets: sheets, yearly_opening_balances: yearly_opening_balances }
+  end
+
+  def self.parse_opening_balances_sheet(sheet)
+    return [] if sheet.last_row.to_i < 2
+
+    hdr_row = nil
+    cols = {}
+    (1..[ 10, sheet.last_row.to_i ].min).each do |r|
+      row_cols = {}
+      (1..[ 10, sheet.last_column.to_i ].min).each do |c|
+        h = sheet.cell(r, c).to_s.downcase.strip
+        row_cols[:year] = c if h == "year"
+        row_cols[:account] = c if h.include?("account") || h.include?("sheet")
+        row_cols[:opening_balance] = c if h.include?("opening")
+        row_cols[:notes] = c if h.include?("note")
+      end
+      if row_cols[:year] && row_cols[:account] && row_cols[:opening_balance]
+        hdr_row = r
+        cols = row_cols
+        break
+      end
+    end
+    return [] unless hdr_row
+
+    result = []
+    ((hdr_row + 1)..sheet.last_row.to_i).each do |r|
+      yr = sheet.cell(r, cols[:year]).to_i
+      acct_label = sheet.cell(r, cols[:account]).to_s.strip
+      next if yr < 2000 || yr > 2100 || acct_label.blank?
+
+      bal = SpendVibeConstants.parse_flexible_number(sheet.cell(r, cols[:opening_balance]))
+      notes = cols[:notes] ? sheet.cell(r, cols[:notes]).to_s.strip.presence : nil
+      result << { year: yr, account_label: acct_label, opening_balance: bal, notes: notes }
+    end
+    result
   end
 
   def self.find_opening_balance(sheet)

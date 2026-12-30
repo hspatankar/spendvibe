@@ -72,12 +72,39 @@
           </div>
 
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <div class="tabular" style="font-weight:800;font-size:16px"><%= format_inr(t[:balance]) %></div>
+            <div class="tabular" style="font-weight:800;font-size:16px"><%= format_inr(t[:year_closing]) %></div>
             <%= form_with model: acct, url: bank_account_path(acct), method: :patch, local: true, style: "display:inline-flex;gap:6px;align-items:center" do |f| %>
-              <%= f.number_field :opening_balance, step: 0.01, class: "filter-select tabular", style: "width:110px;height:32px;text-align:right", title: "Update opening balance" %>
-              <%= f.submit "Set Open", class: "btn btn-secondary btn-sm" %>
+              <%= f.number_field :opening_balance, step: 0.01, class: "filter-select tabular", style: "width:110px;height:32px;text-align:right", title: "Default opening balance" %>
+              <%= f.submit "Set Default", class: "btn btn-secondary btn-sm" %>
             <% end %>
             <%= button_to (t[:count] > 0 ? (acct.active? ? "Archive" : "Restore") : "Delete"), bank_account_path(acct), method: :delete, class: "btn btn-danger btn-sm", data: { turbo_confirm: "Are you sure?" } %>
+          </div>
+
+          <div style="width:100%;margin-top:10px;padding-top:10px;border-top:1px dashed var(--border);display:flex;flex-direction:column;gap:8px">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span class="mgmt-sub" style="font-weight:700;color:var(--text-secondary)">Yearly Opening Balances:</span>
+                <% yobs = acct.yearly_opening_balances.sort_by(&:year).reverse %>
+                <% if yobs.any? %>
+                  <% yobs.each do |yob| %>
+                    <span class="pill-tag tabular" style="display:inline-flex;align-items:center;gap:6px">
+                      <strong><%= yob.year %>:</strong> <%= format_inr(yob.opening_balance) %>
+                      <%= button_to "×", bank_account_yearly_opening_balance_path(acct, yob), method: :delete, title: "Remove #{yob.year} override", style: "color:var(--expense);font-weight:800;padding:0 2px", data: { turbo_confirm: "Remove #{yob.year} opening balance for #{acct.name}?" } %>
+                    </span>
+                  <% end %>
+                <% else %>
+                  <span class="mgmt-sub">Using default (<%= format_inr(acct.opening_balance) %>) for all years</span>
+                <% end %>
+              </div>
+              <%= button_to "Carry Forward #{@current_year - 1} → #{@current_year}", carry_forward_bank_account_yearly_opening_balances_path(acct, year: @current_year), method: :post, class: "btn btn-secondary btn-sm", title: "Set #{@current_year} opening balance from #{@current_year - 1} closing balance" %>
+            </div>
+
+            <%= form_with model: [ acct, YearlyOpeningBalance.new(year: @current_year) ], url: bank_account_yearly_opening_balances_path(acct), local: true, style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" do |yf| %>
+              <%= yf.number_field :year, min: 2000, max: 2100, step: 1, required: true, class: "filter-select tabular", style: "width:92px;height:32px", placeholder: "Year" %>
+              <%= yf.number_field :opening_balance, step: 0.01, required: true, class: "filter-select tabular", style: "width:140px;height:32px;text-align:right", placeholder: "Opening ₹" %>
+              <%= yf.text_field :notes, class: "filter-select", style: "flex:1;min-width:140px;height:32px", placeholder: "Optional note (e.g. Verified statement)" %>
+              <%= yf.submit "Save Year Balance", class: "btn btn-income btn-sm" %>
+            <% end %>
           </div>
         </div>
       <% end %>

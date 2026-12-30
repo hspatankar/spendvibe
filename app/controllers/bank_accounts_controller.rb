@@ -3,12 +3,21 @@
 class BankAccountsController < ApplicationController
   def index
     @banks = Bank.order(:name).includes(:bank_accounts)
-    @bank_accounts = BankAccount.ordered.includes(:bank).to_a
+    @bank_accounts = BankAccount.ordered.includes(:bank, :yearly_opening_balances).to_a
+    @current_year = Date.current.year
     @totals = {}
     @bank_accounts.each do |acct|
       inc = acct.total_income
       exp = acct.total_expense
-      @totals[acct.id] = { income: inc, expense: exp, balance: acct.opening_balance.to_d + inc - exp, count: acct.transactions.count }
+      yr_open = acct.opening_balance_for_year(@current_year)
+      @totals[acct.id] = {
+        income: inc,
+        expense: exp,
+        year_opening: yr_open,
+        balance: acct.opening_balance.to_d + inc - exp,
+        year_closing: acct.closing_balance_for_year(@current_year),
+        count: acct.transactions.count
+      }
     end
   end
 

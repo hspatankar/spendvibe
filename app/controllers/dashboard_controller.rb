@@ -3,7 +3,7 @@
 class DashboardController < ApplicationController
   def index
     @ds = current_drive_session
-    @bank_accounts = BankAccount.active.includes(:bank).to_a
+    @bank_accounts = BankAccount.active.includes(:bank, :yearly_opening_balances).to_a
     @income_types = IncomeType.active.to_a
     @expense_types = ExpenseType.active.to_a
     @payment_modes = PaymentMode.active.to_a
@@ -13,12 +13,14 @@ class DashboardController < ApplicationController
     @active_account_id = @active_account ? @active_account.id.to_s : "all"
 
     @selected_month = resolve_month(params[:month])
+    @selected_year = @selected_month == "all" ? Date.current.year : @selected_month[0, 4].to_i
     @donut_type = params[:donut] == "income" ? "income" : "expense"
     @search = params[:q].to_s.strip
     @type_filter = %w[income expense].include?(params[:type]) ? params[:type] : "all"
     @category_filter = params[:category].to_s.strip.presence || "all"
 
     # Compute account summaries & chronological running balances from PostgreSQL
+    # Resets balance at the start of any year that has an explicit YearlyOpeningBalance override.
     all_txs = Transaction.includes(:bank_account, :income_type, :expense_type, :payment_mode).chronological.to_a
     @account_totals = {}
     @running_balances = {}
@@ -26,27 +28,35 @@ class DashboardController < ApplicationController
     txs_by_acct = all_txs.group_by(&:bank_account_id)
     @bank_accounts.each do |acct|
       acct_txs = txs_by_acct[acct.id] || []
+      yob_map = acct.yearly_opening_balances.each_with_object({}) { |y, h| h[y.year] = y.opening_balance.to_d }
+      year_open = yob_map.fetch(@selected_year, acct.opening_balance.to_d)
+
+      # Running balance pass across transactions (resetting on explicit yearly overrides)
       bal = acct.opening_balance.to_d
-      inc = 0.to_d
-      exp = 0.to_d
+      current_yr = nil
       acct_txs.each do |tx|
-        amt = tx.amount.to_d
-        if tx.income?
-          inc += amt
-          bal += amt
-        else
-          exp += amt
-          bal -= amt
+        yr = tx.tx_date.year
+        if yr != current_yr
+          bal = yob_map[yr] if yob_map.key?(yr)
+          current_yr = yr
         end
+        amt = tx.amount.to_d
+        bal += tx.income? ? amt : -amt
         @running_balances[tx.id] = bal
       end
+
+      yr_txs = @selected_month == "all" ? acct_txs : acct_txs.select { |t| t.tx_date.year == @selected_year }
+      inc = yr_txs.sum { |t| t.income? ? t.amount.to_d : 0.to_d }
+      exp = yr_txs.sum { |t| t.expense? ? t.amount.to_d : 0.to_d }
+      closing = year_open + inc - exp
+
       @account_totals[acct.id] = {
-        opening: acct.opening_balance.to_d,
+        opening: year_open,
         income: inc,
         expense: exp,
         net: inc - exp,
-        closing: bal,
-        count: acct_txs.size
+        closing: closing,
+        count: yr_txs.size
       }
     end
 

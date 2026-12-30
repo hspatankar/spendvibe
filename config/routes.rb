@@ -1,4 +1,5 @@
 Rails.application.routes.draw do
+  devise_for :users
   get "up" => "rails/health#show", as: :rails_health_check
   get "manifest" => "rails/pwa#manifest", as: :pwa_manifest
 
@@ -10,7 +11,13 @@ Rails.application.routes.draw do
 
   # Banks & Bank Accounts (each active account gets its own .xlsx sheet tab)
   resources :banks, only: %i[create update destroy]
-  resources :bank_accounts, only: %i[index create update destroy]
+  resources :bank_accounts, only: %i[index create update destroy] do
+    resources :yearly_opening_balances, only: %i[create destroy] do
+      collection do
+        post :carry_forward
+      end
+    end
+  end
 
   # Categories: Income Types, Expense Types (with budgets), Payment Modes
   get "categories", to: "categories#index", as: :categories
@@ -24,10 +31,12 @@ Rails.application.routes.draw do
   post "imports/confirm", to: "imports#confirm", as: :confirm_import
   delete "imports/cancel", to: "imports#cancel", as: :cancel_import
 
-  # Explicit Sync with Google Drive .xlsx + Download
+  # Explicit Sync with Google Drive .xlsx + Download + Synchronous DB Backup
   get "sync", to: "sync#index", as: :sync
   post "sync/push", to: "sync#push", as: :sync_push
   post "sync/pull", to: "sync#pull", as: :sync_pull
+  post "sync/backup", to: "sync#backup", as: :sync_backup
+  get "sync/backup/download", to: "sync#download_backup", as: :download_db_backup
   get "sync/download", to: "sync#download", as: :download_workbook
 
   # Server-side Google OAuth 2.0 (persistent encrypted refresh token)

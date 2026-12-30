@@ -5,6 +5,7 @@ class BankAccount < ApplicationRecord
 
   belongs_to :bank
   has_many :transactions, dependent: :restrict_with_error
+  has_many :yearly_opening_balances, dependent: :destroy
 
   scope :active, -> { where(active: true).order(:position, :id) }
   scope :ordered, -> { order(active: :desc, position: :asc, id: :asc) }
@@ -37,6 +38,26 @@ class BankAccount < ApplicationRecord
 
   def display_label
     account_number_last4.present? ? "#{name} (••#{account_number_last4})" : name
+  end
+
+  def opening_balance_for_year(year)
+    yr = year.to_i
+    record = if yearly_opening_balances.loaded?
+      yearly_opening_balances.find { |y| y.year == yr }
+    else
+      yearly_opening_balances.find_by(year: yr)
+    end
+    record ? record.opening_balance.to_d : opening_balance.to_d
+  end
+
+  def closing_balance_for_year(year)
+    yr = year.to_i
+    start_date = Date.new(yr, 1, 1)
+    end_date = Date.new(yr, 12, 31)
+    yr_txs = transactions.where(tx_date: start_date..end_date)
+    inc = yr_txs.income.sum(:amount).to_d
+    exp = yr_txs.expense.sum(:amount).to_d
+    opening_balance_for_year(yr) + inc - exp
   end
 
   def total_income

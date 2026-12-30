@@ -3,11 +3,26 @@
 require "test_helper"
 
 class SpendvibeFlowTest < ActionDispatch::IntegrationTest
+  include Devise::Test::IntegrationHelpers
+
   setup do
     Rails.application.load_seed
+    @user = User.create!(email: "tester@spendvibe.local", password: "password123", password_confirmation: "password123")
+  end
+
+  test "redirects unauthenticated visitors to Devise sign in page" do
+    get root_path
+    assert_redirected_to new_user_session_path
+
+    follow_redirect!
+    assert_response :success
+    assert_includes response.body, "Sign in to SpendVibe"
+    refute_includes response.body, "Connect Drive"
   end
 
   test "full PostgreSQL workflow: add bank & account, add income/expense types & budgets, transactions, CSV import, sync center & xlsx download" do
+    sign_in @user
+
     # 1. Dashboard loads seeded accounts
     get root_path
     assert_response :success
@@ -81,7 +96,7 @@ class SpendvibeFlowTest < ActionDispatch::IntegrationTest
     # 6. Sync center shows 3 pending & Download .xlsx exports all 4 accounts + Summary + Categories
     get sync_path
     assert_response :success
-    assert_includes response.body, "Summary + 4 accounts + Categories"
+    assert_includes response.body, "Summary + Opening Balances + 4 accounts + Categories"
     assert_includes response.body, "3 total entries in Postgres"
 
     get download_workbook_path

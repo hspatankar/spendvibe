@@ -128,6 +128,15 @@ class DriveSyncService
           created_tx += 1
         end
       end
+      Array(parsed[:yearly_opening_balances]).each do |yob_row|
+        acct = BankAccount.find_matching(yob_row[:account_label])
+        next unless acct
+
+        rec = acct.yearly_opening_balances.find_or_initialize_by(year: yob_row[:year])
+        rec.opening_balance = yob_row[:opening_balance]
+        rec.notes = yob_row[:notes] if yob_row[:notes].present?
+        rec.save!
+      end
     end
 
     @ds.update!(mode: "drive", last_synced_at: now)

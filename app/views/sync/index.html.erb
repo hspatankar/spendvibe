@@ -30,8 +30,8 @@
     </div>
     <div class="kpi-card">
       <span class="kpi-label">Workbook Sheets</span>
-      <div class="kpi-value tabular"><%= @account_count + 2 %></div>
-      <div class="kpi-sub">Summary + <%= @account_count %> accounts + Categories</div>
+      <div class="kpi-value tabular"><%= @account_count + 3 %></div>
+      <div class="kpi-sub">Summary + Opening Balances + <%= @account_count %> accounts + Categories</div>
     </div>
     <div class="kpi-card">
       <span class="kpi-label">Last Synced</span>
@@ -54,6 +54,60 @@
         <% end %>
         <%= link_to "Download .xlsx Backup", download_workbook_path, class: "btn btn-primary" %>
       </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:18px">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">Database Backup (PostgreSQL → Drive)</h2>
+        <p class="help-text" style="margin:3px 0 0">Runs immediately (not in background). Keeps only the <strong>latest</strong> and <strong>previous (latest − 1)</strong> backups in Google Drive folder <code><%= DatabaseBackupService::BACKUP_FOLDER %></code>.</p>
+      </div>
+    </div>
+    <div class="card-body" style="display:flex;flex-direction:column;gap:14px">
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <% if @ds.connected_to_drive? %>
+          <%= button_to "Backup DB to Drive", sync_backup_path, method: :post, class: "btn btn-income", data: { turbo_confirm: "Create a PostgreSQL backup and upload to Google Drive? Older backups beyond the latest 2 will be removed." } %>
+        <% else %>
+          <%= link_to "Connect Drive for DB Backup", drive_settings_path, class: "btn btn-secondary" %>
+        <% end %>
+        <%= link_to "Download .sql.gz", download_db_backup_path, class: "btn btn-primary" %>
+      </div>
+
+      <% if @ds.connected_to_drive? %>
+        <% if @drive_backups.any? %>
+          <div class="table-wrap" style="display:block">
+            <table class="ledger-table">
+              <thead>
+                <tr>
+                  <th>Slot</th>
+                  <th>Backup File</th>
+                  <th>Created (IST)</th>
+                  <th class="num">Size</th>
+                  <th>Link</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% @drive_backups.each_with_index do |b, idx| %>
+                  <tr>
+                    <td><span class="pill-tag"><%= idx == 0 ? "Latest" : (idx == 1 ? "Latest − 1" : "Older") %></span></td>
+                    <td><code><%= b["name"] %></code></td>
+                    <td class="tabular"><%= b["createdTime"].present? ? Time.parse(b["createdTime"]).in_time_zone("Asia/Kolkata").strftime("%d %b %Y, %I:%M %p") : "—" %></td>
+                    <td class="num tabular"><%= b["size"].to_i > 0 ? "#{(b['size'].to_i / 1024.0).round(1)} KB" : "—" %></td>
+                    <td>
+                      <% if b["webViewLink"].present? %>
+                        <a href="<%= b["webViewLink"] %>" target="_blank" rel="noopener" class="kpi-edit-link">Open</a>
+                      <% end %>
+                    </td>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        <% else %>
+          <p class="help-text" style="margin:0">No database backups uploaded to Google Drive yet.</p>
+        <% end %>
+      <% end %>
     </div>
   </div>
 
