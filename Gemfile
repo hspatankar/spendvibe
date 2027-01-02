@@ -38,6 +38,7 @@ group :development, :test do
   gem "dotenv-rails"
   gem "rspec-rails"
   gem "rubocop-rails-omakase", require: false
+  gem "brakeman", require: false
 end
 
 group :development do

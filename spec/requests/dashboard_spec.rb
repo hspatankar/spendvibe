@@ -43,4 +43,21 @@ RSpec.describe "Dashboard", type: :request do
     expect(response).to have_http_status(:ok)
     expect(response.body).to include("December 2026")
   end
+
+  it "renders self-transfer button and linked counterpart badge on transfer rows" do
+    Transaction.create_self_transfer!(
+      from_account: hdfc,
+      to_account: sbi,
+      tx_date: Date.new(2026, 12, 12),
+      amount: 10_000
+    )
+
+    get root_path(month: "2026-12")
+    expect(response).to have_http_status(:ok)
+    expect(response.body).to include("⇄ Transfer")
+    expect(response.body).to include("Transfer to SBI")
+    expect(response.body).to include("Transfer from HDFC")
+    expect(response.body).to include("Linked reverse entry in SBI")
+    expect(response.body).to include("Linked reverse entry in HDFC")
+  end
 end

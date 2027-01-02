@@ -22,6 +22,13 @@ class DashboardController < ApplicationController
     # Compute account summaries & chronological running balances from PostgreSQL
     # Resets balance at the start of any year that has an explicit YearlyOpeningBalance override.
     all_txs = Transaction.includes(:bank_account, :income_type, :expense_type, :payment_mode).chronological.to_a
+    @counterpart_map = {}
+    all_txs.select(&:self_transfer?).group_by(&:transfer_group_id).each_value do |pair|
+      next unless pair.size == 2
+      @counterpart_map[pair[0].id] = pair[1]
+      @counterpart_map[pair[1].id] = pair[0]
+    end
+    @transfer_out_type_id = @expense_types.find { |et| et.name.casecmp?("Transfer Out") }&.id
     @account_totals = {}
     @running_balances = {}
 
