@@ -67,4 +67,104 @@ RSpec.describe "Transactions", type: :request do
       expect(flash[:notice]).to include("Deleted entry")
     end
   end
+
+  describe "self transfers" do
+    let!(:hdfc) { BankAccount.create!(bank: Bank.create!(name: "HDFC", color_hex: "#7c3aed"), name: "HDFC", sheet_name: "HDFC") }
+    let!(:jsb) { BankAccount.create!(bank: Bank.create!(name: "Janata Sahakari", color_hex: "#0d9488"), name: "Janata Sahakari", sheet_name: "Janata Sahakari") }
+
+    it "creates debit and reverse credit when tx_type is transfer" do
+      expect do
+        post transactions_path, params: {
+          tx_type: "transfer",
+          bank_account_id: hdfc.id,
+          to_bank_account_id: acct.id,
+          tx_date: "2027-01-02",
+          amount: "20000",
+          description: "Emergency fund",
+          payment_mode_id: upi.id
+        }
+      end.to change(Transaction, :count).by(2)
+
+      expect(response).to redirect_to(root_path(account_id: "all", month: "2027-01"))
+      expect(flash[:notice]).to include("HDFC → SBI")
+
+      debit = hdfc.transactions.expense.last
+      credit = acct.transactions.income.last
+      expect(debit.category_name).to eq("Transfer Out")
+      expect(credit.category_name).to eq("Transfer In")
+      expect(credit.amount).to eq(20_000.to_d)
+      expect(debit.transfer_group_id).to eq(credit.transfer_group_id)
+    end
+
+    it "creates reverse credit when adding an expense with a receiving account selected" do
+      expect do
+        post transactions_path, params: {
+          tx_type: "expense",
+          bank_account_id: hdfc.id,
+          to_bank_account_id: jsb.id,
+          tx_date: "2027-01-02",
+          amount: "5000",
+          description: "FD top-up"
+        }
+      end.to change(Transaction, :count).by(2)
+
+      expect(jsb.transactions.income.last.description).to eq("Transfer from HDFC — FD top-up")
+    end
+
+    it "rejects identical source and receiving accounts or invalid amount" do
+      expect do
+        post transactions_path, params: {
+          tx_type: "transfer",
+          bank_account_id: hdfc.id,
+          to_bank_account_id: hdfc.id,
+          tx_date: "2027-01-02",
+          amount: "1000"
+        }
+      end.not_to change(Transaction, :count)
+      expect(flash[:alert]).to include("must be different")
+
+      expect do
+        post transactions_path, params: {
+          tx_type: "transfer",
+          bank_account_id: hdfc.id,
+          to_bank_account_id: acct.id,
+          tx_date: "2027-01-02",
+          amount: "0"
+        }
+      end.not_to change(Transaction, :count)
+      expect(flash[:alert]).to be_present
+    end
+
+    it "updates and deletes both linked self-transfer entries atomically" do
+      debit, credit = Transaction.create_self_transfer!(
+        from_account: hdfc,
+        to_account: acct,
+        tx_date: Date.new(2027, 1, 2),
+        amount: 8_000,
+        payment_mode_id: upi.id
+      )
+
+      # Reject moving debit onto receiving account
+      patch transaction_path(debit), params: { tx_type: "expense", bank_account_id: acct.id, amount: "8000", description: debit.description }
+      expect(flash[:alert]).to include("must be different")
+
+      # Valid edit syncs amount, date, and notes to reverse credit entry
+      patch transaction_path(debit), params: {
+        tx_type: "expense",
+        bank_account_id: hdfc.id,
+        tx_date: "2027-01-05",
+        amount: "9500",
+        description: debit.description,
+        notes: "Revised"
+      }
+      expect(flash[:notice]).to include("self transfer and its reverse entry")
+      expect(credit.reload.amount).to eq(9_500.to_d)
+      expect(credit.tx_date).to eq(Date.new(2027, 1, 5))
+      expect(credit.notes).to eq("Revised")
+
+      # Deleting one leg deletes both
+      expect { delete transaction_path(debit) }.to change(Transaction, :count).by(-2)
+      expect(flash[:notice]).to include("Deleted self transfer and its reverse entry")
+    end
+  end
 end

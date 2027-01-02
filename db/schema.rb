@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_30_060220) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_02_040137) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -127,6 +127,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_30_060220) do
     t.datetime "synced_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "transfer_group_id"
     t.index ["bank_account_id", "tx_date"], name: "index_transactions_on_bank_account_id_and_tx_date"
     t.index ["bank_account_id"], name: "index_transactions_on_bank_account_id"
     t.index ["expense_type_id"], name: "index_transactions_on_expense_type_id"
@@ -134,6 +135,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_30_060220) do
     t.index ["income_type_id"], name: "index_transactions_on_income_type_id"
     t.index ["payment_mode_id"], name: "index_transactions_on_payment_mode_id"
     t.index ["synced_at"], name: "index_transactions_on_synced_at"
+    t.index ["transfer_group_id"], name: "index_transactions_on_transfer_group_id"
     t.index ["tx_date"], name: "index_transactions_on_tx_date"
     t.index ["tx_type"], name: "index_transactions_on_tx_type"
   end

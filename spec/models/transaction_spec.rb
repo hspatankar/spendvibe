@@ -88,4 +88,77 @@ RSpec.describe Transaction, type: :model do
       )
     end
   end
+
+  describe ".create_self_transfer!" do
+    let!(:hdfc) { BankAccount.create!(bank: Bank.create!(name: "HDFC", color_hex: "#7c3aed"), name: "HDFC", sheet_name: "HDFC") }
+
+    it "atomically creates debit Transfer Out and reverse credit Transfer In entries linked by transfer_group_id" do
+      debit, credit = described_class.create_self_transfer!(
+        from_account: hdfc,
+        to_account: acct,
+        tx_date: Date.new(2027, 1, 2),
+        amount: 15_000,
+        description: "Monthly savings",
+        payment_mode_id: upi.id,
+        reference_no: "UTR123",
+        notes: "Auto"
+      )
+
+      expect(debit.expense?).to be true
+      expect(debit.bank_account).to eq(hdfc)
+      expect(debit.category_name).to eq("Transfer Out")
+      expect(debit.description).to eq("Transfer to SBI — Monthly savings")
+      expect(debit.amount).to eq(15_000.to_d)
+
+      expect(credit.income?).to be true
+      expect(credit.bank_account).to eq(acct)
+      expect(credit.category_name).to eq("Transfer In")
+      expect(credit.description).to eq("Transfer from HDFC — Monthly savings")
+      expect(credit.amount).to eq(15_000.to_d)
+      expect(credit.payment_mode).to eq(upi)
+      expect(credit.reference_no).to eq("UTR123")
+      expect(credit.notes).to eq("Auto")
+
+      expect(debit.transfer_group_id).to be_present
+      expect(debit.transfer_group_id).to eq(credit.transfer_group_id)
+      expect(debit.self_transfer?).to be true
+      expect(debit.transfer_counterpart).to eq(credit)
+      expect(credit.transfer_counterpart).to eq(debit)
+      expect(described_class.self_transfers).to contain_exactly(debit, credit)
+
+      expect(debit.as_modal_json).to include(
+        transfer_group_id: debit.transfer_group_id,
+        transfer_counterpart_account_id: acct.id,
+        transfer_counterpart_account_name: "SBI"
+      )
+      expect(debit.as_modal_json(counterpart: nil)[:transfer_counterpart_account_id]).to be_nil
+    end
+
+    it "uses default descriptions when description is blank" do
+      debit, credit = described_class.create_self_transfer!(
+        from_account: hdfc,
+        to_account: acct,
+        tx_date: Date.new(2027, 1, 2),
+        amount: 2_500
+      )
+
+      expect(debit.description).to eq("Transfer to SBI")
+      expect(credit.description).to eq("Transfer from HDFC")
+    end
+
+    it "validates distinct present accounts and rolls back on invalid amount" do
+      expect do
+        described_class.create_self_transfer!(from_account: hdfc, to_account: hdfc, tx_date: Date.current, amount: 100)
+      end.to raise_error(ArgumentError, /must be different/)
+
+      expect do
+        described_class.create_self_transfer!(from_account: hdfc, to_account: nil, tx_date: Date.current, amount: 100)
+      end.to raise_error(ArgumentError, /valid source and receiving/)
+
+      expect do
+        described_class.create_self_transfer!(from_account: hdfc, to_account: acct, tx_date: Date.current, amount: 0)
+      end.to raise_error(ActiveRecord::RecordInvalid)
+      expect(described_class.self_transfers.count).to eq(0)
+    end
+  end
 end

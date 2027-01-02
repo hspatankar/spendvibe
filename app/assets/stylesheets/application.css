@@ -107,6 +107,8 @@ button { cursor: pointer; background: none; border: none; }
 .btn-income:hover { background: #059669; }
 .btn-expense { background: var(--expense-bright); color: #fff; }
 .btn-expense:hover { background: #e11d48; }
+.btn-transfer { background: var(--info); color: #fff; }
+.btn-transfer:hover { opacity: 0.92; }
 .btn-secondary { background: var(--bg-elevated); border-color: var(--border); color: var(--text); }
 .btn-secondary:hover { background: var(--bg-muted); border-color: var(--border-strong); }
 .btn-ghost { background: transparent; color: var(--text-secondary); }
@@ -250,8 +252,8 @@ table.ledger-table { width: 100%; border-collapse: collapse; font-size: 13.5px; 
 .empty-state p { margin: 0 0 16px; font-size: 13px; }
 
 /* Mobile Bottom Bar */
-.mobile-fab-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 35; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); background: color-mix(in srgb, var(--bg-elevated) 92%, transparent); backdrop-filter: blur(14px); border-top: 1px solid var(--border); }
-.mobile-fab-bar .btn { height: 46px; border-radius: var(--radius-md); font-size: 14.5px; font-weight: 750; }
+.mobile-fab-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 35; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); background: color-mix(in srgb, var(--bg-elevated) 92%, transparent); backdrop-filter: blur(14px); border-top: 1px solid var(--border); }
+.mobile-fab-bar .btn { height: 46px; border-radius: var(--radius-md); font-size: 13px; font-weight: 750; padding: 0 8px; }
 @media (min-width: 768px) { .mobile-fab-bar { display: none; } }
 
 /* Modals */
@@ -266,10 +268,12 @@ table.ledger-table { width: 100%; border-collapse: collapse; font-size: 13.5px; 
 .modal-foot-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
 /* Forms */
-.type-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 4px; background: var(--bg-muted); border-radius: var(--radius-md); }
-.type-switch button { height: 40px; border-radius: var(--radius-sm); font-weight: 700; font-size: 13.5px; color: var(--text-muted); }
+.type-switch { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 4px; background: var(--bg-muted); border-radius: var(--radius-md); }
+.type-switch button { height: 40px; border-radius: var(--radius-sm); font-weight: 700; font-size: 12.5px; color: var(--text-muted); }
 .type-switch button.active-income { background: var(--income-bright); color: #fff; }
 .type-switch button.active-expense { background: var(--expense-bright); color: #fff; }
+.type-switch button.active-transfer { background: var(--info); color: #fff; }
+.transfer-badge { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 1px 7px; border-radius: var(--radius-pill); font-size: 10.5px; font-weight: 700; background: var(--info-soft); color: var(--info); vertical-align: middle; white-space: nowrap; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field.full { grid-column: 1 / -1; }
